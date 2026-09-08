@@ -33,6 +33,7 @@ from PyQt5.QtWidgets import (
 )
 
 from .admin import backup_database, delete_alias, list_aliases, recount_tags, upsert_alias
+from .auth import User, login
 from .bottle import Bottle, discover_bottles, is_bottle, library_root
 from .files import DuplicateHash, add_image, export_image, get_image, open_external, replace_image
 from .nav import (
@@ -94,12 +95,56 @@ class BottleDialog(QDialog):
             self.accept()
 
 
+class LoginDialog(QDialog):
+    def __init__(self, bottle: Bottle, parent=None):
+        super().__init__(parent)
+        self.bottle = bottle
+        self.user: User | None = None
+        self.setWindowTitle("imgdb — sign on")
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(f"Bottle: {bottle.base.name}"))
+        self.user_edit = QLineEdit()
+        self.user_edit.setPlaceholderText("username")
+        self.user_edit.setText("Admin")
+        self.pass_edit = QLineEdit()
+        self.pass_edit.setPlaceholderText("password")
+        self.pass_edit.setEchoMode(QLineEdit.Password)
+        self.pass_edit.returnPressed.connect(self._ok)
+        layout.addWidget(self.user_edit)
+        layout.addWidget(self.pass_edit)
+        row = QHBoxLayout()
+        ok = QPushButton("OK")
+        ok.clicked.connect(self._ok)
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        row.addWidget(ok)
+        row.addWidget(cancel)
+        layout.addLayout(row)
+        self.user_edit.setFocus()
+
+    def _ok(self):
+        user = login(self.bottle, self.user_edit.text(), self.pass_edit.text())
+        if user is None:
+            QMessageBox.warning(self, "imgdb", "Login failed.")
+            return
+        self.user = user
+        self.accept()
+
+
 class Viewer(QDialog):
-    def __init__(self, bottle: Bottle, rec: dict, parent=None, on_tag_click=None):
+    def __init__(
+        self,
+        bottle: Bottle,
+        rec: dict,
+        parent=None,
+        on_tag_click=None,
+        user_id: int = 2,
+    ):
         super().__init__(parent)
         self.bottle = bottle
         self.rec = rec
         self.on_tag_click = on_tag_click
+        self.user_id = user_id
         self._movie = None
         self._player = None
         self._full_pix: QPixmap | None = None
@@ -354,7 +399,7 @@ class Viewer(QDialog):
         if not path:
             return
         try:
-            new_id = add_image(self.bottle, Path(path))
+            new_id = add_image(self.bottle, Path(path), user_id=self.user_id)
         except DuplicateHash as dup:
             if (
                 QMessageBox.question(
@@ -383,7 +428,9 @@ class Viewer(QDialog):
         if not path:
             return
         try:
-            replace_image(self.bottle, self.rec["image_id"], Path(path))
+            replace_image(
+                self.bottle, self.rec["image_id"], Path(path), user_id=self.user_id
+            )
         except Exception as exc:
             QMessageBox.warning(self, "imgdb", str(exc))
             return
@@ -464,15 +511,21 @@ class AliasesDialog(QDialog):
 
 
 class Main(QMainWindow):
-    def __init__(self, bottle: Bottle):
+    def __init__(self, bottle: Bottle, user: User):
         super().__init__()
         self.bottle = bottle
-        self.setWindowTitle(f"imgdb — {bottle.base.name}")
+        self.user = user
+        self.user_id = user.user_id
+        self.setWindowTitle(f"imgdb — {bottle.base.name} ({user.name})")
         self.resize(1100, 720)
-        admin = self.menuBar().addMenu("&Admin")
-        admin.addAction("Backup Database", self._backup)
-        admin.addAction("Edit Aliases", self._aliases)
-        admin.addAction("Recount Tags", self._recount)
+        file_menu = self.menuBar().addMenu("&File")
+        file_menu.addAction("Change User", self._change_user)
+        file_menu.addAction("Exit", self.close)
+        self.admin_menu = self.menuBar().addMenu("&Admin")
+        self.admin_menu.addAction("Backup Database", self._backup)
+        self.admin_menu.addAction("Edit Aliases", self._aliases)
+        self.admin_menu.addAction("Recount Tags", self._recount)
+        self.admin_menu.menuAction().setVisible(user.is_admin)
         root = QWidget()
         self.setCentralWidget(root)
         v = QVBoxLayout(root)
@@ -626,14 +679,16 @@ class Main(QMainWindow):
         if not path:
             return
         try:
-            new_id = add_image(self.bottle, Path(path))
+            new_id = add_image(self.bottle, Path(path), user_id=self.user_id)
         except DuplicateHash as dup:
             QMessageBox.information(
                 self, "imgdb", f"Already in bottle as image #{dup.image_id}"
             )
             rec = get_image(self.bottle, dup.image_id)
             if rec:
-                Viewer(self.bottle, rec, self).exec_()
+                Viewer(
+                    self.bottle, rec, self, user_id=self.user_id
+                ).exec_()
             return
         except Exception as exc:
             QMessageBox.warning(self, "imgdb", str(exc))
@@ -641,7 +696,9 @@ class Main(QMainWindow):
         self.run_search()
         rec = get_image(self.bottle, new_id)
         if rec:
-            Viewer(self.bottle, rec, self).exec_()
+            Viewer(
+                self.bottle, rec, self, user_id=self.user_id
+            ).exec_()
 
     def open_item(self, item: QListWidgetItem):
         rec = item.data(Qt.UserRole)
@@ -650,7 +707,24 @@ class Main(QMainWindow):
             self.search.setText(name)
             self.run_search()
 
-        Viewer(self.bottle, rec, self, on_tag_click=on_tag).exec_()
+        Viewer(
+            self.bottle,
+            rec,
+            self,
+            on_tag_click=on_tag,
+            user_id=self.user_id,
+        ).exec_()
+
+    def _change_user(self):
+        dlg = LoginDialog(self.bottle, self)
+        if dlg.exec_() != QDialog.Accepted or dlg.user is None:
+            return
+        self.user = dlg.user
+        self.user_id = self.user.user_id
+        self.admin_menu.menuAction().setVisible(self.user.is_admin)
+        self.setWindowTitle(
+            f"imgdb — {self.bottle.base.name} ({self.user.name})"
+        )
 
 
 def run_gui(base: Path | None) -> int:
@@ -667,6 +741,10 @@ def run_gui(base: Path | None) -> int:
     except Exception as exc:
         QMessageBox.critical(None, "imgdb", str(exc))
         return 1
-    win = Main(bottle)
+    login_dlg = LoginDialog(bottle)
+    if login_dlg.exec_() != QDialog.Accepted or login_dlg.user is None:
+        bottle.close()
+        return 0
+    win = Main(bottle, login_dlg.user)
     win.show()
     return app.exec_()

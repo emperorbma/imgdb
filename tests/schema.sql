@@ -9,4 +9,10 @@ CREATE TABLE images(image_id integer PRIMARY KEY, user_id integer NOT NULL DEFAU
 CREATE TABLE image_tags(image_id integer NOT NULL, tag_id integer NOT NULL, PRIMARY KEY (image_id, tag_id));
 CREATE TABLE tag_aliases(alias varchar(255) NOT NULL, tag_id integer NOT NULL, PRIMARY KEY (alias));
 INSERT INTO tag_categories(category_id, display_singular, display_plural, orig_id, color) VALUES (1,'Artist','Artists','artist','#cccc00');
-INSERT INTO users(user_id, user_name, user_class_id) VALUES (2,'Anonymous',2);
+INSERT INTO user_classes(user_class_id, user_class_name, is_admin, is_anonymous) VALUES
+  (1,'admin','Y','N'),
+  (2,'anonymous','N','Y'),
+  (3,'user','N','N');
+INSERT INTO users(user_id, user_name, password, user_class_id) VALUES
+  (1,'Admin','',1),
+  (2,'Anonymous','',2);

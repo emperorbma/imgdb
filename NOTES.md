@@ -19,7 +19,8 @@ Python `imgdb` lives here. Design write-up for the old app: `~/imgdb/source.old/
 | Add File (MD5, copy into `XX/<md5>`, dedup) | Yes (viewer + main; tests) |
 | Replace File | Yes (viewer; tests) |
 | Save File (export copy out) | Yes (viewer; tests) |
-| User login / Change User / User Settings / ratings visibility | **No** |
+| User login / Change User / Admin only if `is_admin='Y'` | Yes (plaintext password, same as Lazarus; 2d Admin password is empty) |
+| User Settings / ratings visibility filter | **No** |
 | Admin: Backup sqlite | Yes (`{base}/backup/imgdb.sqlite`) |
 | Admin: Edit Aliases | Yes |
 | Admin: Recount Tags | Yes (one SQL UPDATE) |
