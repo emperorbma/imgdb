@@ -13,6 +13,7 @@ from PyQt5.QtWidgets import (
     QDialog,
     QFileDialog,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -22,6 +23,8 @@ from PyQt5.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
     QTextEdit,
     QTreeWidget,
     QTreeWidgetItem,
@@ -29,6 +32,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from .admin import backup_database, delete_alias, list_aliases, recount_tags, upsert_alias
 from .bottle import Bottle, discover_bottles, is_bottle, library_root
 from .files import DuplicateHash, add_image, export_image, get_image, open_external, replace_image
 from .nav import (
@@ -404,12 +408,71 @@ class Viewer(QDialog):
         QMessageBox.information(self, "imgdb", f"Wrote {written}")
 
 
+class AliasesDialog(QDialog):
+    def __init__(self, bottle: Bottle, parent=None):
+        super().__init__(parent)
+        self.bottle = bottle
+        self.setWindowTitle("Edit aliases")
+        self.resize(480, 360)
+        layout = QVBoxLayout(self)
+        self.table = QTableWidget(0, 2)
+        self.table.setHorizontalHeaderLabels(["alias", "tag"])
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        layout.addWidget(self.table)
+        form = QHBoxLayout()
+        self.alias_edit = QLineEdit()
+        self.alias_edit.setPlaceholderText("alias")
+        self.tag_edit = QLineEdit()
+        self.tag_edit.setPlaceholderText("canonical tag")
+        add = QPushButton("Add / update")
+        add.clicked.connect(self._add)
+        form.addWidget(self.alias_edit)
+        form.addWidget(self.tag_edit)
+        form.addWidget(add)
+        layout.addLayout(form)
+        rm = QPushButton("Delete selected")
+        rm.clicked.connect(self._delete)
+        layout.addWidget(rm)
+        self._reload()
+
+    def _reload(self):
+        rows = list_aliases(self.bottle)
+        self.table.setRowCount(len(rows))
+        for i, (alias, _tid, name) in enumerate(rows):
+            self.table.setItem(i, 0, QTableWidgetItem(alias))
+            self.table.setItem(i, 1, QTableWidgetItem(name))
+
+    def _add(self):
+        try:
+            upsert_alias(self.bottle, self.alias_edit.text(), self.tag_edit.text())
+        except Exception as exc:
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        self.alias_edit.clear()
+        self.tag_edit.clear()
+        self._reload()
+
+    def _delete(self):
+        row = self.table.currentRow()
+        if row < 0:
+            return
+        item = self.table.item(row, 0)
+        if item is None:
+            return
+        delete_alias(self.bottle, item.text())
+        self._reload()
+
+
 class Main(QMainWindow):
     def __init__(self, bottle: Bottle):
         super().__init__()
         self.bottle = bottle
         self.setWindowTitle(f"imgdb — {bottle.base.name}")
         self.resize(1100, 720)
+        admin = self.menuBar().addMenu("&Admin")
+        admin.addAction("Backup Database", self._backup)
+        admin.addAction("Edit Aliases", self._aliases)
+        admin.addAction("Recount Tags", self._recount)
         root = QWidget()
         self.setCentralWidget(root)
         v = QVBoxLayout(root)
@@ -468,6 +531,25 @@ class Main(QMainWindow):
         self.hits: list[dict] = []
         self.page = 1
         self.run_search()
+
+    def _backup(self):
+        try:
+            dest = backup_database(self.bottle)
+        except Exception as exc:
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        QMessageBox.information(self, "imgdb", f"Wrote {dest}")
+
+    def _aliases(self):
+        AliasesDialog(self.bottle, self).exec_()
+
+    def _recount(self):
+        try:
+            n = recount_tags(self.bottle)
+        except Exception as exc:
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        QMessageBox.information(self, "imgdb", f"Recounted {n} tag rows.")
 
     def switch_bottle(self):
         dlg = BottleDialog(self)
