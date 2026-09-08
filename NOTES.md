@@ -13,9 +13,9 @@ Python `imgdb` lives here. Design write-up for the old app: `~/imgdb/source.old/
 | Tag search (AND, aliases) | Yes, one SQL query |
 | Search grid | Yes, thumbs (80 of hits), not 10 full originals |
 | Tag tree by category color; memo edit; Save; click tag → search | Yes |
-| Left/right page search; First/Last/Goto page | **No** (truncated list) |
-| Image First/Last/Next/Prior, Go to ID, Fit screen | **No** |
-| Open File (external viewer) | **No** |
+| Left/right page search; First/Last/Goto page | Yes (10/page) |
+| Image First/Last/Next/Prior, Go to ID, Fit screen | Yes |
+| Open File (external viewer) | Yes (xdg-open / QDesktopServices) |
 | Add File (MD5, copy into `XX/<md5>`, dedup) | Yes (viewer + main; tests) |
 | Replace File | Yes (viewer; tests) |
 | Save File (export copy out) | Yes (viewer; tests) |

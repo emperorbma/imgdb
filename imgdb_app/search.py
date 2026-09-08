@@ -30,7 +30,7 @@ def resolve_tag_ids(bottle: Bottle, tokens: Iterable[str]) -> list[int]:
     return ids
 
 
-def search_images(bottle: Bottle, query: str, limit: int = 500) -> list[dict]:
+def search_images(bottle: Bottle, query: str, limit: int | None = None) -> list[dict]:
     tokens = query.replace(",", " ").split()
     tag_ids = resolve_tag_ids(bottle, tokens) if tokens else []
     if tokens and not tag_ids:
@@ -50,22 +50,24 @@ def search_images(bottle: Bottle, query: str, limit: int = 500) -> list[dict]:
                 HAVING COUNT(DISTINCT it.tag_id) = ?
             )
             ORDER BY i.image_id DESC
-            LIMIT ?
         """
-        rows = bottle.conn.execute(
-            sql, [*tag_ids, len(tag_ids), limit]
-        ).fetchall()
+        params: list = [*tag_ids, len(tag_ids)]
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(limit)
+        rows = bottle.conn.execute(sql, params).fetchall()
     else:
-        rows = bottle.conn.execute(
-            """
+        sql = """
             SELECT i.image_id, i.hash, i.ext, i.filename, i.width, i.height,
                    i.filesize, i.rating_id
             FROM images i
             ORDER BY i.image_id DESC
-            LIMIT ?
-            """,
-            (limit,),
-        ).fetchall()
+        """
+        if limit is not None:
+            sql += " LIMIT ?"
+            rows = bottle.conn.execute(sql, (limit,)).fetchall()
+        else:
+            rows = bottle.conn.execute(sql).fetchall()
     return [dict(r) for r in rows]
 
 

@@ -41,6 +41,18 @@ def find_hash(bottle: Bottle, file_hash: str) -> int | None:
     return int(row[0]) if row else None
 
 
+def open_external(path: Path) -> None:
+    """Open in the desktop handler (xdg-open / default app)."""
+    from PyQt5.QtCore import QUrl
+    from PyQt5.QtGui import QDesktopServices
+
+    path = path.resolve()
+    if not path.exists():
+        raise FileNotFoundError(path)
+    if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+        raise RuntimeError(f"could not open {path}")
+
+
 def get_image(bottle: Bottle, image_id: int) -> dict | None:
     row = bottle.conn.execute(
         """
