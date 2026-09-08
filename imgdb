@@ -1,0 +1,12 @@
+#!/bin/sh
+# uv project wrapper so another machine can `uv sync` and run the same bottle.
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if command -v uv >/dev/null 2>&1; then
+  exec uv run --project "$HERE" python -m imgdb_app "$@"
+fi
+if [ -x "$HERE/.venv/bin/python" ]; then
+  exec "$HERE/.venv/bin/python" -m imgdb_app "$@"
+fi
+PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH
+exec python3 -m imgdb_app "$@"

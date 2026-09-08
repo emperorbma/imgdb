@@ -1,0 +1,172 @@
+"""Tag search in SQL, not nested Pascal round-trips."""
+
+from __future__ import annotations
+
+from typing import Iterable
+
+from .bottle import Bottle
+
+
+def resolve_tag_ids(bottle: Bottle, tokens: Iterable[str]) -> list[int]:
+    ids: list[int] = []
+    seen: set[int] = set()
+    for raw in tokens:
+        token = raw.strip().lower()
+        if not token:
+            continue
+        row = bottle.conn.execute(
+            "SELECT tag_id FROM tag_aliases WHERE lower(alias)=?", (token,)
+        ).fetchone()
+        if row is None:
+            row = bottle.conn.execute(
+                "SELECT tag_id FROM tags WHERE tag_name=?", (token,)
+            ).fetchone()
+        if row is None:
+            continue
+        tid = int(row[0])
+        if tid not in seen:
+            seen.add(tid)
+            ids.append(tid)
+    return ids
+
+
+def search_images(bottle: Bottle, query: str, limit: int = 500) -> list[dict]:
+    tokens = query.replace(",", " ").split()
+    tag_ids = resolve_tag_ids(bottle, tokens) if tokens else []
+    if tokens and not tag_ids:
+        return []
+
+    if tag_ids:
+        placeholders = ",".join("?" * len(tag_ids))
+        sql = f"""
+            SELECT i.image_id, i.hash, i.ext, i.filename, i.width, i.height,
+                   i.filesize, i.rating_id
+            FROM images i
+            WHERE i.image_id IN (
+                SELECT it.image_id
+                FROM image_tags it
+                WHERE it.tag_id IN ({placeholders})
+                GROUP BY it.image_id
+                HAVING COUNT(DISTINCT it.tag_id) = ?
+            )
+            ORDER BY i.image_id DESC
+            LIMIT ?
+        """
+        rows = bottle.conn.execute(
+            sql, [*tag_ids, len(tag_ids), limit]
+        ).fetchall()
+    else:
+        rows = bottle.conn.execute(
+            """
+            SELECT i.image_id, i.hash, i.ext, i.filename, i.width, i.height,
+                   i.filesize, i.rating_id
+            FROM images i
+            ORDER BY i.image_id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def tags_for_image(bottle: Bottle, image_id: int) -> list[tuple[int, str, str, str]]:
+    rows = bottle.conn.execute(
+        """
+        SELECT c.category_id, c.display_singular, c.display_plural,
+               t.tag_name, c.color
+        FROM image_tags it
+        JOIN tags t ON t.tag_id = it.tag_id
+        LEFT JOIN tag_categories c ON c.category_id = t.category_id
+        WHERE it.image_id = ?
+        ORDER BY c.category_id, t.tag_name
+        """,
+        (image_id,),
+    ).fetchall()
+    return [
+        (
+            int(r["category_id"] or 0),
+            r["display_singular"] or "Tag",
+            r["display_plural"] or "Tags",
+            r["tag_name"],
+            r["color"] or "#888888",
+        )
+        for r in rows
+    ]
+
+
+def _default_category_id(bottle: Bottle) -> int:
+    row = bottle.conn.execute(
+        "SELECT category_id FROM tag_categories ORDER BY category_id LIMIT 1"
+    ).fetchone()
+    return int(row[0]) if row else 1
+
+
+def get_or_create_tag_id(bottle: Bottle, name: str) -> int:
+    name = name.strip().lower()
+    if not name:
+        raise ValueError("empty tag")
+    row = bottle.conn.execute(
+        "SELECT tag_id FROM tag_aliases WHERE lower(alias)=?", (name,)
+    ).fetchone()
+    if row:
+        return int(row[0])
+    row = bottle.conn.execute(
+        "SELECT tag_id FROM tags WHERE tag_name=?", (name,)
+    ).fetchone()
+    if row:
+        return int(row[0])
+    cur = bottle.conn.execute(
+        "INSERT INTO tags (tag_name, count, rating_id, category_id) VALUES (?, 0, 1, ?)",
+        (name, _default_category_id(bottle)),
+    )
+    return int(cur.lastrowid)
+
+
+def save_image_tags(bottle: Bottle, image_id: int, text: str) -> list[str]:
+    """Replace tags on an image. Space/comma separated names; aliases resolved."""
+    tokens: list[str] = []
+    seen: set[str] = set()
+    for raw in text.replace(",", " ").split():
+        t = raw.strip().lower()
+        if not t or t in seen:
+            continue
+        seen.add(t)
+        tokens.append(t)
+    new_ids = [get_or_create_tag_id(bottle, t) for t in tokens]
+    old = {
+        int(r[0])
+        for r in bottle.conn.execute(
+            "SELECT tag_id FROM image_tags WHERE image_id=?", (image_id,)
+        )
+    }
+    new_set = set(new_ids)
+    bottle.conn.execute("DELETE FROM image_tags WHERE image_id=?", (image_id,))
+    bottle.conn.executemany(
+        "INSERT INTO image_tags (image_id, tag_id) VALUES (?, ?)",
+        [(image_id, tid) for tid in new_ids],
+    )
+    touched = old | new_set
+    if touched:
+        placeholders = ",".join("?" * len(touched))
+        bottle.conn.execute(
+            f"""
+            UPDATE tags SET count = (
+                SELECT COUNT(*) FROM image_tags WHERE tag_id = tags.tag_id
+            )
+            WHERE tag_id IN ({placeholders})
+            """,
+            list(touched),
+        )
+    bottle.conn.commit()
+    return [
+        r["tag_name"]
+        for r in bottle.conn.execute(
+            """
+            SELECT t.tag_name FROM image_tags it
+            JOIN tags t ON t.tag_id = it.tag_id
+            WHERE it.image_id = ?
+            ORDER BY t.tag_name
+            """,
+            (image_id,),
+        )
+    ]

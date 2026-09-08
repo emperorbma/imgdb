@@ -1,0 +1,160 @@
+"""Add / replace / export hashed files. MD5 must match Lazarus MD5Print(MD5File)."""
+
+from __future__ import annotations
+
+import hashlib
+import shutil
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+from .bottle import Bottle
+
+
+def file_md5(path: Path) -> str:
+    """Lowercase 32-char hex, same as FPC MD5Print(MD5File)."""
+    digest = hashlib.md5()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def image_size(path: Path) -> tuple[int, int]:
+    try:
+        from PIL import Image
+
+        with Image.open(path) as im:
+            return int(im.size[0]), int(im.size[1])
+    except Exception:
+        return 0, 0
+
+
+def ext_of(path: Path) -> str:
+    return path.suffix.lstrip(".").lower()[:8]
+
+
+def find_hash(bottle: Bottle, file_hash: str) -> int | None:
+    row = bottle.conn.execute(
+        "SELECT image_id FROM images WHERE hash=?", (file_hash,)
+    ).fetchone()
+    return int(row[0]) if row else None
+
+
+def get_image(bottle: Bottle, image_id: int) -> dict | None:
+    row = bottle.conn.execute(
+        """
+        SELECT image_id, hash, ext, filename, width, height, filesize, rating_id
+        FROM images WHERE image_id=?
+        """,
+        (image_id,),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+@dataclass
+class DuplicateHash(Exception):
+    image_id: int
+    file_hash: str
+
+    def __str__(self) -> str:
+        return f"hash {self.file_hash} already exists as image_id {self.image_id}"
+
+
+def add_image(bottle: Bottle, src: Path, user_id: int = 2) -> int:
+    src = src.resolve()
+    if not src.is_file():
+        raise FileNotFoundError(src)
+    file_hash = file_md5(src)
+    existing = find_hash(bottle, file_hash)
+    if existing is not None:
+        raise DuplicateHash(existing, file_hash)
+    dest = bottle.file_for(file_hash)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.resolve() != src:
+        shutil.copy2(src, dest)
+    width, height = image_size(src)
+    ext = ext_of(src)
+    posted = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    cur = bottle.conn.execute(
+        """
+        INSERT INTO images (
+            user_id, user_ip, filename, filesize, hash, ext,
+            width, height, posted, locked, has_children, rating_id
+        ) VALUES (?, '127.0.0.1', ?, ?, ?, ?, ?, ?, ?, 'N', 0, 1)
+        """,
+        (user_id, src.name[:64], src.stat().st_size, file_hash, ext, width, height, posted),
+    )
+    bottle.conn.commit()
+    new_id = int(cur.lastrowid)
+    found = find_hash(bottle, file_hash)
+    if found != new_id:
+        raise RuntimeError(f"hash {file_hash} missing after insert")
+    return new_id
+
+
+def replace_image(bottle: Bottle, image_id: int, src: Path, user_id: int = 2) -> str:
+    src = src.resolve()
+    if not src.is_file():
+        raise FileNotFoundError(src)
+    row = bottle.conn.execute(
+        "SELECT hash FROM images WHERE image_id=?", (image_id,)
+    ).fetchone()
+    if row is None:
+        raise KeyError(f"image_id {image_id} not in bottle")
+    old_hash = row[0]
+    new_hash = file_md5(src)
+    other = find_hash(bottle, new_hash)
+    if other is not None:
+        if other == image_id:
+            raise DuplicateHash(image_id, new_hash)
+        raise DuplicateHash(other, new_hash)
+    old_path = bottle.file_for(old_hash)
+    dest = bottle.file_for(new_hash)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.resolve() != src:
+        shutil.copy2(src, dest)
+    if old_path.is_file() and old_path.resolve() != dest.resolve():
+        old_path.unlink()
+    width, height = image_size(src)
+    ext = ext_of(src)
+    posted = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    bottle.conn.execute(
+        """
+        UPDATE images SET
+            user_id=?, user_ip='127.0.0.1', filename=?, filesize=?,
+            hash=?, ext=?, width=?, height=?, posted=?
+        WHERE image_id=?
+        """,
+        (
+            user_id,
+            src.name[:64],
+            src.stat().st_size,
+            new_hash,
+            ext,
+            width,
+            height,
+            posted,
+            image_id,
+        ),
+    )
+    bottle.conn.commit()
+    thumb = bottle.thumb_for(old_hash)
+    if thumb.is_file():
+        thumb.unlink()
+    return new_hash
+
+
+def export_image(bottle: Bottle, image_id: int, dest: Path) -> Path:
+    rec = get_image(bottle, image_id)
+    if rec is None:
+        raise KeyError(f"image_id {image_id} not in bottle")
+    src = bottle.file_for(rec["hash"])
+    if not src.is_file():
+        raise FileNotFoundError(src)
+    dest = dest.resolve()
+    if dest.suffix == "":
+        dest = dest.with_suffix("." + rec["ext"])
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dest)
+    return dest
