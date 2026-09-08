@@ -5,8 +5,8 @@ Local tagged-image bottles. Sign on, pick a library, search/view.
 Git (same local-bare pattern as the Lazarus app):
 
 - working tree: `~/imgdb/source` (`master`)
-- origin: `file:///home/emperorbma/Projects/imgdb-ng.git/`
-- old Lazarus: `~/imgdb/source.old` → `file:///home/emperorbma/Projects/imgdb.git/`
+- origin: `file:///home/emperorbma/Projects/imgdb.git/`
+- old Lazarus: `~/imgdb/source.old` → `file:///home/emperorbma/Projects/imgdb-old.git/`
 
 This directory is a **uv** project (`pyproject.toml` + `uv.lock`). On another
 machine:
