@@ -29,10 +29,13 @@ Lazarus original: `~/imgdb/source.old`
 Bottles (data): `~/imgdb/2d`, `3d`, `.zx2`, `.zx3`
 
 ```
-imgdb                  # GUI, bottle picker
-imgdb --base=/home/emperorbma/imgdb/2d
-imgdb --base=. --search='tag1 tag2' --limit=20
+./imgdb.sh             # repo launcher (picker scans .. for bottles)
+./imgdb.sh --base=/home/emperorbma/imgdb/2d
+./imgdb.sh --base=. --search='tag1 tag2' --limit=20
 ```
+
+Bottle dirs (`2d/imgdb.sh` etc.) exec `../source/imgdb.sh --base=$DIR`.
+`~/imgdb/imgdb.sh` execs `source/imgdb.sh` with no base (picker).
 
 From a bottle dir (`2d`, `3d`, …), `./imgdb.sh` is `--base=.`.
 From `~/imgdb/imgdb.sh` (the library root, not a bottle) the GUI picker opens.

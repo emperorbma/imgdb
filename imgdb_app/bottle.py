@@ -96,8 +96,13 @@ def _resolve(base: Path, value: str) -> Path:
     return (base / p).resolve()
 
 
+def library_root() -> Path:
+    """Directory that contains bottles next to this git tree (`source/..`)."""
+    return Path(__file__).resolve().parents[1].parent
+
+
 def discover_bottles(root: Path | None = None) -> list[Path]:
-    root = (root or Path("/home/emperorbma/imgdb")).resolve()
+    root = (root or library_root()).resolve()
     found: list[Path] = []
     seen: set[Path] = set()
     for name in KNOWN_BOTTLES:

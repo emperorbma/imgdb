@@ -9,6 +9,7 @@ from PyQt5.QtCore import Qt, QSize, QUrl
 from PyQt5.QtGui import QBrush, QColor, QIcon, QMovie, QPixmap
 from PyQt5.QtWidgets import (
     QApplication,
+    QCheckBox,
     QDialog,
     QFileDialog,
     QHBoxLayout,
@@ -19,6 +20,7 @@ from PyQt5.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSplitter,
     QTextEdit,
     QTreeWidget,
@@ -27,12 +29,22 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from .bottle import Bottle, discover_bottles, is_bottle
-from .files import DuplicateHash, add_image, export_image, get_image, replace_image
+from .bottle import Bottle, discover_bottles, is_bottle, library_root
+from .files import DuplicateHash, add_image, export_image, get_image, open_external, replace_image
+from .nav import (
+    PAGE_SIZE,
+    clamp_page,
+    first_image_id,
+    last_image_id,
+    next_image_id,
+    page_count,
+    page_slice,
+    prev_image_id,
+)
 from .search import save_image_tags, search_images, tags_for_image
 from .thumbs import VIDEO, ensure_thumb
 
-IMGDB_ROOT = Path("/home/emperorbma/imgdb")
+IMGDB_ROOT = library_root()
 
 
 class BottleDialog(QDialog):
@@ -84,11 +96,10 @@ class Viewer(QDialog):
         self.bottle = bottle
         self.rec = rec
         self.on_tag_click = on_tag_click
-        self.setWindowTitle(f"#{rec['image_id']} {rec['filename']}")
-        self.resize(1000, 720)
         self._movie = None
-        path = bottle.file_for(rec["hash"])
-        ext = "." + str(rec["ext"]).lower().lstrip(".")
+        self._player = None
+        self._full_pix: QPixmap | None = None
+        self.resize(1000, 720)
 
         split = QSplitter(Qt.Horizontal)
         left = QWidget()
@@ -110,21 +121,89 @@ class Viewer(QDialog):
             ("Add File", self._add_file),
             ("Replace File", self._replace_file),
             ("Save File", self._export_file),
+            ("Open File", self._open_file),
         ):
             b = QPushButton(caption)
             b.clicked.connect(slot)
             left_l.addWidget(b)
+        self.fit = QCheckBox("Fit screen")
+        self.fit.setChecked(True)
+        self.fit.stateChanged.connect(self._apply_fit)
+        left_l.addWidget(self.fit)
+        goto_row = QHBoxLayout()
+        self.goto_edit = QLineEdit()
+        self.goto_edit.setPlaceholderText("id")
+        self.goto_edit.returnPressed.connect(self._goto_id)
+        goto_btn = QPushButton("Go to")
+        goto_btn.clicked.connect(self._goto_id)
+        goto_row.addWidget(self.goto_edit)
+        goto_row.addWidget(goto_btn)
+        left_l.addLayout(goto_row)
+        nav = QHBoxLayout()
+        for cap, slot in (
+            ("First", self._first),
+            ("Prior", self._prior),
+            ("Next", self._next),
+            ("Last", self._last),
+        ):
+            b = QPushButton(cap)
+            b.clicked.connect(slot)
+            nav.addWidget(b)
+        left_l.addLayout(nav)
         self.info = QLabel()
         self.info.setWordWrap(True)
         left_l.addWidget(self.info)
         split.addWidget(left)
 
-        media = QWidget()
-        media_l = QVBoxLayout(media)
-        media_l.setContentsMargins(0, 0, 0, 0)
+        self.media = QWidget()
+        self.media_l = QVBoxLayout(self.media)
+        self.media_l.setContentsMargins(0, 0, 0, 0)
+        split.addWidget(self.media)
+        split.setStretchFactor(0, 0)
+        split.setStretchFactor(1, 1)
+        split.setSizes([220, 780])
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(split)
+        self._show_rec(rec)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Right:
+            self._next()
+            return
+        if event.key() == Qt.Key_Left:
+            self._prior()
+            return
+        super().keyPressEvent(event)
+
+    def _clear_media(self):
+        if self._player is not None:
+            self._player.stop()
+            self._player = None
+        self._movie = None
+        self._full_pix = None
+        while self.media_l.count():
+            item = self.media_l.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+
+    def _show_rec(self, rec: dict) -> None:
+        self.rec = rec
+        self.setWindowTitle(f"#{rec['image_id']} {rec['filename']}")
+        self.goto_edit.setText(str(rec["image_id"]))
+        self._fill_tags()
+        path = self.bottle.file_for(rec["hash"])
+        ext = "." + str(rec["ext"]).lower().lstrip(".")
+        self.info.setText(
+            f"{rec.get('width')}x{rec.get('height')}  {rec.get('ext')}  "
+            f"{rec.get('filesize')} bytes\n{path}"
+        )
+        self._clear_media()
         if not path.is_file():
-            media_l.addWidget(QLabel(f"Missing file: {path}"))
-        elif ext in VIDEO:
+            self.media_l.addWidget(QLabel(f"Missing file: {path}"))
+            return
+        if ext in VIDEO:
             try:
                 from PyQt5.QtMultimedia import QMediaContent, QMediaPlayer
                 from PyQt5.QtMultimediaWidgets import QVideoWidget
@@ -135,40 +214,99 @@ class Viewer(QDialog):
                 player.setMedia(QMediaContent(QUrl.fromLocalFile(str(path))))
                 player.play()
                 self._player = player
-                media_l.addWidget(video, 1)
+                self.media_l.addWidget(video, 1)
             except Exception as exc:
-                media_l.addWidget(QLabel(f"Video widget failed ({exc}).\n{path}"))
-        elif ext == ".gif":
+                self.media_l.addWidget(QLabel(f"Video widget failed ({exc}).\n{path}"))
+            return
+        if ext == ".gif":
             lab = QLabel()
             lab.setAlignment(Qt.AlignCenter)
             movie = QMovie(str(path))
             lab.setMovie(movie)
             movie.start()
             self._movie = movie
-            media_l.addWidget(lab, 1)
-        else:
-            lab = QLabel()
-            lab.setAlignment(Qt.AlignCenter)
-            pix = QPixmap(str(path))
-            if pix.isNull():
-                lab.setText(f"Could not load {path}")
-            else:
-                lab.setPixmap(
-                    pix.scaled(820, 680, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-                )
-            media_l.addWidget(lab, 1)
-        split.addWidget(media)
-        split.setStretchFactor(0, 0)
-        split.setStretchFactor(1, 1)
-        split.setSizes([220, 780])
+            self.media_l.addWidget(lab, 1)
+            return
+        pix = QPixmap(str(path))
+        lab = QLabel()
+        lab.setAlignment(Qt.AlignCenter)
+        if pix.isNull():
+            lab.setText(f"Could not load {path}")
+            self.media_l.addWidget(lab, 1)
+            return
+        self._full_pix = pix
+        self._pix_lab = lab
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(lab)
+        self.media_l.addWidget(scroll, 1)
+        self._apply_fit()
 
-        layout = QVBoxLayout(self)
-        layout.addWidget(split)
-        self._fill_tags()
-        self.info.setText(
-            f"{rec.get('width')}x{rec.get('height')}  {rec.get('ext')}  "
-            f"{rec.get('filesize')} bytes\n{path}"
-        )
+    def _apply_fit(self):
+        pix = self._full_pix
+        if pix is None or not hasattr(self, "_pix_lab"):
+            return
+        if self.fit.isChecked():
+            area = max(self.media.width() - 24, 80)
+            h = max(self.media.height() - 24, 80)
+            self._pix_lab.setPixmap(
+                pix.scaled(area, h, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            )
+        else:
+            self._pix_lab.setPixmap(pix)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.fit.isChecked():
+            self._apply_fit()
+
+    def _goto_id(self):
+        try:
+            iid = int(self.goto_edit.text().strip())
+        except ValueError:
+            return
+        rec = get_image(self.bottle, iid)
+        if rec is None:
+            QMessageBox.warning(self, "imgdb", f"No image #{iid}")
+            return
+        self._show_rec(rec)
+
+    def _first(self):
+        iid = first_image_id(self.bottle)
+        if iid is not None:
+            rec = get_image(self.bottle, iid)
+            if rec:
+                self._show_rec(rec)
+
+    def _last(self):
+        iid = last_image_id(self.bottle)
+        if iid is not None:
+            rec = get_image(self.bottle, iid)
+            if rec:
+                self._show_rec(rec)
+
+    def _next(self):
+        iid = next_image_id(self.bottle, int(self.rec["image_id"]))
+        if iid is None:
+            return
+        rec = get_image(self.bottle, iid)
+        if rec:
+            self._show_rec(rec)
+
+    def _prior(self):
+        iid = prev_image_id(self.bottle, int(self.rec["image_id"]))
+        if iid is None:
+            return
+        rec = get_image(self.bottle, iid)
+        if rec:
+            self._show_rec(rec)
+
+    def _open_file(self):
+        path = self.bottle.file_for(self.rec["hash"])
+        try:
+            open_external(path)
+        except Exception as exc:
+            QMessageBox.warning(self, "imgdb", str(exc))
 
     def _fill_tags(self):
         self.tree.clear()
@@ -305,8 +443,30 @@ class Main(QMainWindow):
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 1)
         v.addWidget(split, 1)
+        pager = QHBoxLayout()
+        self.page_edit = QLineEdit()
+        self.page_edit.setMaximumWidth(60)
+        self.page_edit.returnPressed.connect(self._goto_page)
+        for cap, slot in (
+            ("First", lambda: self._set_page(1)),
+            ("Prior", self._prior_page),
+            ("Next", self._next_page),
+            ("Last", self._last_page),
+        ):
+            b = QPushButton(cap)
+            b.clicked.connect(slot)
+            pager.addWidget(b)
+        pager.addWidget(QLabel("Page"))
+        pager.addWidget(self.page_edit)
+        go_page = QPushButton("Go to")
+        go_page.clicked.connect(self._goto_page)
+        pager.addWidget(go_page)
+        pager.addStretch(1)
+        v.addLayout(pager)
         self.status = QLabel()
         v.addWidget(self.status)
+        self.hits: list[dict] = []
+        self.page = 1
         self.run_search()
 
     def switch_bottle(self):
@@ -323,24 +483,61 @@ class Main(QMainWindow):
         self.setWindowTitle(f"imgdb — {new.base.name}")
         self.run_search()
 
+    def keyPressEvent(self, event):
+        if self.search.hasFocus() or self.page_edit.hasFocus():
+            super().keyPressEvent(event)
+            return
+        if event.key() == Qt.Key_Right:
+            self._next_page()
+            return
+        if event.key() == Qt.Key_Left:
+            self._prior_page()
+            return
+        super().keyPressEvent(event)
+
     def run_search(self):
         q = self.search.text()
-        rows = search_images(self.bottle, q)
+        self.hits = search_images(self.bottle, q)
+        self._set_page(1)
+
+    def _set_page(self, page: int) -> None:
+        n = len(self.hits)
+        self.page = clamp_page(page, n)
         self.grid.clear()
-        for rec in rows[:80]:
+        for rec in page_slice(self.hits, self.page):
             thumb = ensure_thumb(self.bottle, rec["hash"], rec["ext"])
             item = QListWidgetItem(f"#{rec['image_id']}\n{rec['filename']}")
             item.setData(Qt.UserRole, rec)
             if thumb:
                 item.setIcon(QIcon(str(thumb)))
             self.grid.addItem(item)
-        more = "" if len(rows) <= 80 else f" (showing 80 of {len(rows)})"
-        self.status.setText(f"{len(rows)} hits{more} — {self.bottle.db_path}")
+        pages = page_count(n)
+        self.page_edit.setText(str(self.page if pages else 1))
+        self.status.setText(
+            f"{n} hits — page {self.page} of {pages or 1} "
+            f"({PAGE_SIZE}/page) — {self.bottle.db_path}"
+        )
         self.info.setPlainText(
             f"bottle {self.bottle.base}\n"
             f"sqlite {self.bottle.db_path}\n"
             f"images {self.bottle.images_dir}\n"
         )
+
+    def _prior_page(self):
+        self._set_page(self.page - 1)
+
+    def _next_page(self):
+        self._set_page(self.page + 1)
+
+    def _last_page(self):
+        self._set_page(page_count(len(self.hits)))
+
+    def _goto_page(self):
+        try:
+            p = int(self.page_edit.text().strip())
+        except ValueError:
+            return
+        self._set_page(p)
 
     def add_file(self):
         path, _ = QFileDialog.getOpenFileName(self, "Add File")
