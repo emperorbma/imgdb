@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PyQt5.QtCore import Qt, QSize, QUrl
+from PyQt5.QtCore import QEvent, QSize, Qt, QTimer, QUrl
 from PyQt5.QtGui import QBrush, QColor, QIcon, QMovie, QPixmap
 from PyQt5.QtWidgets import (
     QApplication,
@@ -23,6 +23,7 @@ from PyQt5.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSplitter,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -131,24 +132,29 @@ class LoginDialog(QDialog):
         self.accept()
 
 
-class Viewer(QDialog):
+class Viewer(QWidget):
     def __init__(
         self,
         bottle: Bottle,
-        rec: dict,
+        rec: dict | None,
         parent=None,
         on_tag_click=None,
         user_id: int = 2,
+        on_changed=None,
     ):
         super().__init__(parent)
         self.bottle = bottle
         self.rec = rec
         self.on_tag_click = on_tag_click
+        self.on_changed = on_changed
         self.user_id = user_id
         self._movie = None
         self._player = None
         self._full_pix: QPixmap | None = None
-        self.resize(1000, 720)
+        self._pix_lab: QLabel | None = None
+        self._scroll: QScrollArea | None = None
+        self._fit_pending = False
+        self.setFocusPolicy(Qt.StrongFocus)
 
         split = QSplitter(Qt.Horizontal)
         left = QWidget()
@@ -177,7 +183,7 @@ class Viewer(QDialog):
             left_l.addWidget(b)
         self.fit = QCheckBox("Fit screen")
         self.fit.setChecked(True)
-        self.fit.stateChanged.connect(self._apply_fit)
+        self.fit.toggled.connect(self._apply_fit)
         left_l.addWidget(self.fit)
         goto_row = QHBoxLayout()
         self.goto_edit = QLineEdit()
@@ -213,10 +219,15 @@ class Viewer(QDialog):
         split.setSizes([220, 780])
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(split)
         self._show_rec(rec)
 
     def keyPressEvent(self, event):
+        w = QApplication.focusWidget()
+        if isinstance(w, (QLineEdit, QTextEdit)):
+            super().keyPressEvent(event)
+            return
         if event.key() == Qt.Key_Right:
             self._next()
             return
@@ -225,21 +236,63 @@ class Viewer(QDialog):
             return
         super().keyPressEvent(event)
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._schedule_fit()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._schedule_fit()
+
+    def eventFilter(self, obj, event):
+        if (
+            self._scroll is not None
+            and obj is self._scroll.viewport()
+            and event.type() == QEvent.Resize
+        ):
+            self._apply_fit()
+        return super().eventFilter(obj, event)
+
+    def _schedule_fit(self):
+        if self._fit_pending:
+            return
+        self._fit_pending = True
+        QTimer.singleShot(0, self._run_scheduled_fit)
+
+    def _run_scheduled_fit(self):
+        self._fit_pending = False
+        self._apply_fit()
+
+    def _fit_area(self) -> tuple[int, int]:
+        if self._scroll is not None:
+            vp = self._scroll.viewport()
+            return max(vp.width(), 1), max(vp.height(), 1)
+        return max(self.media.width(), 1), max(self.media.height(), 1)
+
     def _clear_media(self):
         if self._player is not None:
             self._player.stop()
             self._player = None
         self._movie = None
         self._full_pix = None
+        self._pix_lab = None
+        self._scroll = None
         while self.media_l.count():
             item = self.media_l.takeAt(0)
             w = item.widget()
             if w is not None:
                 w.deleteLater()
 
-    def _show_rec(self, rec: dict) -> None:
+    def _show_rec(self, rec: dict | None) -> None:
         self.rec = rec
-        self.setWindowTitle(f"#{rec['image_id']} {rec['filename']}")
+        self._clear_media()
+        if rec is None:
+            self.goto_edit.clear()
+            self.tree.clear()
+            self.tag_edit.clear()
+            self.info.setText("No images in this bottle.")
+            self.media_l.addWidget(QLabel("No images in this bottle."))
+            return
         self.goto_edit.setText(str(rec["image_id"]))
         self._fill_tags()
         path = self.bottle.file_for(rec["hash"])
@@ -248,7 +301,6 @@ class Viewer(QDialog):
             f"{rec.get('width')}x{rec.get('height')}  {rec.get('ext')}  "
             f"{rec.get('filesize')} bytes\n{path}"
         )
-        self._clear_media()
         if not path.is_file():
             self.media_l.addWidget(QLabel(f"Missing file: {path}"))
             return
@@ -287,27 +339,37 @@ class Viewer(QDialog):
         self._pix_lab = lab
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setAlignment(Qt.AlignCenter)
         scroll.setWidget(lab)
+        scroll.viewport().installEventFilter(self)
+        self._scroll = scroll
         self.media_l.addWidget(scroll, 1)
-        self._apply_fit()
+        self._schedule_fit()
 
-    def _apply_fit(self):
+    def _apply_fit(self, *_args):
         pix = self._full_pix
-        if pix is None or not hasattr(self, "_pix_lab"):
+        if pix is None or self._pix_lab is None:
             return
-        if self.fit.isChecked():
-            area = max(self.media.width() - 24, 80)
-            h = max(self.media.height() - 24, 80)
-            self._pix_lab.setPixmap(
-                pix.scaled(area, h, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            )
-        else:
+        if not self.fit.isChecked():
+            if self._scroll is not None:
+                self._scroll.setWidgetResizable(False)
             self._pix_lab.setPixmap(pix)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if self.fit.isChecked():
-            self._apply_fit()
+            self._pix_lab.adjustSize()
+            return
+        vw, vh = self._fit_area()
+        if vw < 32 or vh < 32:
+            if self.isVisible():
+                self._schedule_fit()
+            return
+        if self._scroll is not None:
+            self._scroll.setWidgetResizable(True)
+        pw, ph = pix.width(), pix.height()
+        if pw <= vw and ph <= vh:
+            self._pix_lab.setPixmap(pix)
+        else:
+            self._pix_lab.setPixmap(
+                pix.scaled(vw, vh, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            )
 
     def _goto_id(self):
         try:
@@ -335,6 +397,9 @@ class Viewer(QDialog):
                 self._show_rec(rec)
 
     def _next(self):
+        if self.rec is None:
+            self._first()
+            return
         iid = next_image_id(self.bottle, int(self.rec["image_id"]))
         if iid is None:
             return
@@ -343,6 +408,9 @@ class Viewer(QDialog):
             self._show_rec(rec)
 
     def _prior(self):
+        if self.rec is None:
+            self._last()
+            return
         iid = prev_image_id(self.bottle, int(self.rec["image_id"]))
         if iid is None:
             return
@@ -351,6 +419,8 @@ class Viewer(QDialog):
             self._show_rec(rec)
 
     def _open_file(self):
+        if self.rec is None:
+            return
         path = self.bottle.file_for(self.rec["hash"])
         try:
             open_external(path)
@@ -359,6 +429,9 @@ class Viewer(QDialog):
 
     def _fill_tags(self):
         self.tree.clear()
+        if self.rec is None:
+            self.tag_edit.clear()
+            return
         rows = tags_for_image(self.bottle, self.rec["image_id"])
         groups: dict[str, QTreeWidgetItem] = {}
         names: list[str] = []
@@ -382,9 +455,10 @@ class Viewer(QDialog):
         name = item.data(0, Qt.UserRole)
         if name and self.on_tag_click:
             self.on_tag_click(name)
-            self.accept()
 
     def _save_tags(self):
+        if self.rec is None:
+            return
         try:
             save_image_tags(
                 self.bottle, self.rec["image_id"], self.tag_edit.toPlainText()
@@ -411,19 +485,21 @@ class Viewer(QDialog):
             ):
                 rec = get_image(self.bottle, dup.image_id)
                 if rec:
-                    self.rec = rec
-                    self.accept()
+                    self._show_rec(rec)
             return
         except Exception as exc:
             QMessageBox.warning(self, "imgdb", str(exc))
             return
         rec = get_image(self.bottle, new_id)
         if rec:
-            self.rec = rec
+            self._show_rec(rec)
         QMessageBox.information(self, "imgdb", f"Added image #{new_id}")
-        self.accept()
+        if self.on_changed:
+            self.on_changed()
 
     def _replace_file(self):
+        if self.rec is None:
+            return
         path, _ = QFileDialog.getOpenFileName(self, "Replace File")
         if not path:
             return
@@ -436,11 +512,14 @@ class Viewer(QDialog):
             return
         rec = get_image(self.bottle, self.rec["image_id"])
         if rec:
-            self.rec = rec
+            self._show_rec(rec)
         QMessageBox.information(self, "imgdb", "Replaced file.")
-        self.accept()
+        if self.on_changed:
+            self.on_changed()
 
     def _export_file(self):
+        if self.rec is None:
+            return
         ext = self.rec.get("ext") or "bin"
         path, _ = QFileDialog.getSaveFileName(
             self, "Save File", self.rec.get("filename") or f"image.{ext}"
@@ -520,15 +599,30 @@ class Main(QMainWindow):
         self.resize(1100, 720)
         file_menu = self.menuBar().addMenu("&File")
         file_menu.addAction("Change User", self._change_user)
+        file_menu.addAction("Change Bottle…", self.switch_bottle)
         file_menu.addAction("Exit", self.close)
+        window_menu = self.menuBar().addMenu("&Window")
+        window_menu.addAction("Image View", self._show_image_view)
+        window_menu.addAction("Search View", self._show_search_view)
         self.admin_menu = self.menuBar().addMenu("&Admin")
         self.admin_menu.addAction("Backup Database", self._backup)
         self.admin_menu.addAction("Edit Aliases", self._aliases)
         self.admin_menu.addAction("Recount Tags", self._recount)
         self.admin_menu.menuAction().setVisible(user.is_admin)
-        root = QWidget()
-        self.setCentralWidget(root)
-        v = QVBoxLayout(root)
+
+        iid = first_image_id(bottle)
+        rec = get_image(bottle, iid) if iid is not None else None
+        self.viewer = Viewer(
+            bottle,
+            rec,
+            self,
+            on_tag_click=self._search_tag,
+            user_id=user.user_id,
+            on_changed=self.run_search,
+        )
+
+        self.search_page = QWidget()
+        v = QVBoxLayout(self.search_page)
         row = QHBoxLayout()
         self.search = QLineEdit()
         self.search.setPlaceholderText("tags (AND), empty = recent")
@@ -581,9 +675,16 @@ class Main(QMainWindow):
         v.addLayout(pager)
         self.status = QLabel()
         v.addWidget(self.status)
+
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self.viewer)
+        self.stack.addWidget(self.search_page)
+        self.setCentralWidget(self.stack)
+
         self.hits: list[dict] = []
         self.page = 1
         self.run_search()
+        self._show_image_view()
 
     def _backup(self):
         try:
@@ -615,20 +716,56 @@ class Main(QMainWindow):
             return
         self.bottle.close()
         self.bottle = new
-        self.setWindowTitle(f"imgdb — {new.base.name}")
+        self.viewer.bottle = new
+        self.setWindowTitle(f"imgdb — {new.base.name} ({self.user.name})")
+        iid = first_image_id(new)
+        rec = get_image(new, iid) if iid is not None else None
+        self.viewer._show_rec(rec)
         self.run_search()
+        self._show_image_view()
 
     def keyPressEvent(self, event):
-        if self.search.hasFocus() or self.page_edit.hasFocus():
+        w = QApplication.focusWidget()
+        if isinstance(w, (QLineEdit, QTextEdit)):
             super().keyPressEvent(event)
             return
-        if event.key() == Qt.Key_Right:
-            self._next_page()
-            return
-        if event.key() == Qt.Key_Left:
-            self._prior_page()
-            return
+        if self.stack.currentWidget() is self.viewer:
+            if event.key() == Qt.Key_Right:
+                self.viewer._next()
+                return
+            if event.key() == Qt.Key_Left:
+                self.viewer._prior()
+                return
+        else:
+            if event.key() == Qt.Key_Right:
+                self._next_page()
+                return
+            if event.key() == Qt.Key_Left:
+                self._prior_page()
+                return
         super().keyPressEvent(event)
+
+    def _show_image_view(self):
+        if self.viewer.rec is None:
+            iid = first_image_id(self.bottle)
+            rec = get_image(self.bottle, iid) if iid is not None else None
+            self.viewer._show_rec(rec)
+        self.stack.setCurrentWidget(self.viewer)
+        self.viewer.setFocus()
+        QTimer.singleShot(0, self.viewer._apply_fit)
+
+    def _show_search_view(self):
+        self.stack.setCurrentWidget(self.search_page)
+        self.search.setFocus()
+
+    def _search_tag(self, name: str) -> None:
+        self.search.setText(name)
+        self.run_search()
+        self._show_search_view()
+
+    def _open_image(self, rec: dict) -> None:
+        self.viewer._show_rec(rec)
+        self._show_image_view()
 
     def run_search(self):
         q = self.search.text()
@@ -686,9 +823,7 @@ class Main(QMainWindow):
             )
             rec = get_image(self.bottle, dup.image_id)
             if rec:
-                Viewer(
-                    self.bottle, rec, self, user_id=self.user_id
-                ).exec_()
+                self._open_image(rec)
             return
         except Exception as exc:
             QMessageBox.warning(self, "imgdb", str(exc))
@@ -696,24 +831,12 @@ class Main(QMainWindow):
         self.run_search()
         rec = get_image(self.bottle, new_id)
         if rec:
-            Viewer(
-                self.bottle, rec, self, user_id=self.user_id
-            ).exec_()
+            self._open_image(rec)
 
     def open_item(self, item: QListWidgetItem):
         rec = item.data(Qt.UserRole)
-
-        def on_tag(name: str) -> None:
-            self.search.setText(name)
-            self.run_search()
-
-        Viewer(
-            self.bottle,
-            rec,
-            self,
-            on_tag_click=on_tag,
-            user_id=self.user_id,
-        ).exec_()
+        if rec:
+            self._open_image(rec)
 
     def _change_user(self):
         dlg = LoginDialog(self.bottle, self)
@@ -721,6 +844,7 @@ class Main(QMainWindow):
             return
         self.user = dlg.user
         self.user_id = self.user.user_id
+        self.viewer.user_id = self.user_id
         self.admin_menu.menuAction().setVisible(self.user.is_admin)
         self.setWindowTitle(
             f"imgdb — {self.bottle.base.name} ({self.user.name})"
