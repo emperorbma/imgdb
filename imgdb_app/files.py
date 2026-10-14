@@ -105,6 +105,16 @@ def add_image(bottle: Bottle, src: Path, user_id: int = 2) -> int:
     return new_id
 
 
+def set_image_rating(bottle: Bottle, image_id: int, rating_id: int) -> None:
+    cur = bottle.conn.execute(
+        "UPDATE images SET rating_id=? WHERE image_id=?",
+        (int(rating_id), int(image_id)),
+    )
+    if cur.rowcount == 0:
+        raise KeyError(f"image_id {image_id} not in bottle")
+    bottle.conn.commit()
+
+
 def replace_image(bottle: Bottle, image_id: int, src: Path, user_id: int = 2) -> str:
     src = src.resolve()
     if not src.is_file():

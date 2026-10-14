@@ -38,3 +38,20 @@ def test_image_id_neighbors(dummy_bottle):
     assert next_image_id(dummy_bottle, ids[1]) is None
     assert prev_image_id(dummy_bottle, ids[1]) == ids[0]
     assert prev_image_id(dummy_bottle, ids[0]) is None
+
+
+def test_neighbors_skip_hidden_ratings(dummy_bottle):
+    ids = [
+        int(row[0])
+        for row in dummy_bottle.conn.execute(
+            "SELECT image_id FROM images ORDER BY image_id"
+        )
+    ]
+    dummy_bottle.conn.execute(
+        "UPDATE images SET rating_id=5 WHERE image_id=?", (ids[0],)
+    )
+    dummy_bottle.conn.commit()
+    assert first_image_id(dummy_bottle, "1") == ids[1]
+    assert last_image_id(dummy_bottle, "1") == ids[1]
+    assert next_image_id(dummy_bottle, ids[0], "1") == ids[1]
+    assert prev_image_id(dummy_bottle, ids[1], "1") is None

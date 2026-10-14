@@ -1,4 +1,4 @@
-from imgdb_app.search import save_image_tags, tags_for_image
+from imgdb_app.search import save_image_tags, search_images, tags_for_image
 
 
 def test_save_tags_roundtrip_on_dummy(dummy_bottle):
@@ -15,3 +15,23 @@ def test_save_tags_roundtrip_on_dummy(dummy_bottle):
         "SELECT count FROM tags WHERE tag_name='alpha'"
     ).fetchone()[0]
     assert count == 0
+
+
+def test_search_hides_ratings_outside_the_list(dummy_bottle):
+    ids = [
+        int(row[0])
+        for row in dummy_bottle.conn.execute(
+            "SELECT image_id FROM images ORDER BY image_id"
+        )
+    ]
+    dummy_bottle.conn.execute(
+        "UPDATE images SET rating_id=4 WHERE image_id=?", (ids[0],)
+    )
+    dummy_bottle.conn.execute(
+        "UPDATE images SET rating_id=0 WHERE image_id=?", (ids[1],)
+    )
+    dummy_bottle.conn.commit()
+    visible = search_images(dummy_bottle, "", show_ratings="1")
+    assert [row["image_id"] for row in visible] == [ids[1]]
+    both = search_images(dummy_bottle, "", show_ratings="")
+    assert {row["image_id"] for row in both} == set(ids)

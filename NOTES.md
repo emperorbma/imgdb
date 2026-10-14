@@ -19,11 +19,11 @@ Python `imgdb` lives here.
 | Replace File | Yes (viewer; tests) |
 | Save File (export copy out) | Yes (viewer; tests) |
 | User login / Change User / Admin only if `is_admin='Y'` | Yes (plaintext password, same as Lazarus) |
-| User Settings / ratings visibility filter | **No** |
+| User Settings / ratings visibility filter | Yes (semicolon rating ids; blank means all; stored 0 counts as unrated) |
 | Admin: Backup sqlite | Yes (`{base}/backup/imgdb.sqlite`) |
 | Admin: Edit Aliases | Yes |
 | Admin: Recount Tags | Yes (one SQL UPDATE) |
-| Admin: Query Util (raw SQL grid) | **No** |
+| Admin: Query Util (raw SQL grid) | Yes (one statement; result grid or row count) |
 | Scan `images/` for files not in sqlite (`AddMissingFilesFromDBDirs`) | **Commented out in Pascal too** |
 | Pools / `tag_implications` | Schema only, never a UI |
 

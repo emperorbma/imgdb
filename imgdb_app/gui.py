@@ -10,7 +10,9 @@ from PyQt5.QtGui import QBrush, QColor, QIcon, QMovie, QPixmap
 from PyQt5.QtWidgets import (
     QApplication,
     QCheckBox,
+    QComboBox,
     QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
@@ -35,9 +37,26 @@ from PyQt5.QtWidgets import (
 )
 
 from .admin import backup_database, delete_alias, list_aliases, recount_tags, upsert_alias
-from .auth import User, login
+from .auth import (
+    User,
+    list_ratings,
+    login,
+    effective_rating_id,
+    parse_show_ratings,
+    rating_allowed,
+    save_show_ratings,
+)
 from .bottle import Bottle, discover_bottles, is_bottle, library_root
-from .files import DuplicateHash, add_image, export_image, get_image, open_external, replace_image
+from .files import (
+    DuplicateHash,
+    add_image,
+    export_image,
+    get_image,
+    open_external,
+    replace_image,
+    set_image_rating,
+)
+from .query import list_tables, run_sql
 from .nav import (
     PAGE_SIZE,
     clamp_page,
@@ -142,6 +161,7 @@ class Viewer(QWidget):
         on_tag_click=None,
         user_id: int = 2,
         on_changed=None,
+        show_ratings: str = "",
     ):
         super().__init__(parent)
         self.bottle = bottle
@@ -149,6 +169,8 @@ class Viewer(QWidget):
         self.on_tag_click = on_tag_click
         self.on_changed = on_changed
         self.user_id = user_id
+        self.show_ratings = show_ratings
+        self._filling_rating = False
         self._movie = None
         self._player = None
         self._full_pix: QPixmap | None = None
@@ -207,6 +229,10 @@ class Viewer(QWidget):
             b.clicked.connect(slot)
             nav.addWidget(b)
         left_l.addLayout(nav)
+        self.rating = QComboBox()
+        self.rating.currentIndexChanged.connect(self._rating_changed)
+        left_l.addWidget(self.rating)
+        self._reload_ratings()
         self.info = QLabel()
         self.info.setWordWrap(True)
         left_l.addWidget(self.info)
@@ -296,6 +322,7 @@ class Viewer(QWidget):
             self.media_l.addWidget(QLabel("No images in this bottle."))
             return
         self.goto_edit.setText(str(rec["image_id"]))
+        self._sync_rating_combo(rec.get("rating_id"))
         self._fill_tags()
         path = self.bottle.file_for(rec["hash"])
         ext = "." + str(rec["ext"]).lower().lstrip(".")
@@ -431,6 +458,44 @@ class Viewer(QWidget):
             return
         movie.setScaledSize(QSize(frame.width(), frame.height()).scaled(vw, vh, Qt.KeepAspectRatio))
 
+    def _reload_ratings(self) -> None:
+        self._filling_rating = True
+        self.rating.clear()
+        rows = list_ratings(self.bottle)
+        self.rating.setVisible(bool(rows))
+        for rid, label in rows:
+            self.rating.addItem(label, rid)
+        self._filling_rating = False
+        if self.rec is not None:
+            self._sync_rating_combo(self.rec.get("rating_id"))
+
+    def _sync_rating_combo(self, rating_id) -> None:
+        self._filling_rating = True
+        idx = self.rating.findData(effective_rating_id(rating_id))
+        self.rating.setCurrentIndex(idx)
+        self._filling_rating = False
+
+    def _rating_changed(self) -> None:
+        if self._filling_rating or self.rec is None:
+            return
+        rid = self.rating.currentData()
+        if rid is None:
+            return
+        set_image_rating(self.bottle, int(self.rec["image_id"]), int(rid))
+        self.rec["rating_id"] = int(rid)
+        if self.on_changed:
+            self.on_changed()
+        if not rating_allowed(self.show_ratings, int(rid)):
+            self._next()
+
+    def _show_visible(self, rec: dict | None) -> None:
+        if rec is None:
+            return
+        if not rating_allowed(self.show_ratings, rec.get("rating_id")):
+            QMessageBox.warning(self, "imgdb", "That image is outside your visible ratings.")
+            return
+        self._show_rec(rec)
+
     def _goto_id(self):
         try:
             iid = int(self.goto_edit.text().strip())
@@ -440,17 +505,17 @@ class Viewer(QWidget):
         if rec is None:
             QMessageBox.warning(self, "imgdb", f"No image #{iid}")
             return
-        self._show_rec(rec)
+        self._show_visible(rec)
 
     def _first(self):
-        iid = first_image_id(self.bottle)
+        iid = first_image_id(self.bottle, self.show_ratings)
         if iid is not None:
             rec = get_image(self.bottle, iid)
             if rec:
                 self._show_rec(rec)
 
     def _last(self):
-        iid = last_image_id(self.bottle)
+        iid = last_image_id(self.bottle, self.show_ratings)
         if iid is not None:
             rec = get_image(self.bottle, iid)
             if rec:
@@ -460,8 +525,9 @@ class Viewer(QWidget):
         if self.rec is None:
             self._first()
             return
-        iid = next_image_id(self.bottle, int(self.rec["image_id"]))
+        iid = next_image_id(self.bottle, int(self.rec["image_id"]), self.show_ratings)
         if iid is None:
+            self._show_rec(None)
             return
         rec = get_image(self.bottle, iid)
         if rec:
@@ -471,7 +537,7 @@ class Viewer(QWidget):
         if self.rec is None:
             self._last()
             return
-        iid = prev_image_id(self.bottle, int(self.rec["image_id"]))
+        iid = prev_image_id(self.bottle, int(self.rec["image_id"]), self.show_ratings)
         if iid is None:
             return
         rec = get_image(self.bottle, iid)
@@ -659,6 +725,7 @@ class Main(QMainWindow):
         self.resize(1100, 720)
         file_menu = self.menuBar().addMenu("&File")
         file_menu.addAction("Change User", self._change_user)
+        file_menu.addAction("User Settings…", self._user_settings)
         file_menu.addAction("Change Bottle…", self.switch_bottle)
         file_menu.addAction("Exit", self.close)
         window_menu = self.menuBar().addMenu("&Window")
@@ -668,9 +735,10 @@ class Main(QMainWindow):
         self.admin_menu.addAction("Backup Database", self._backup)
         self.admin_menu.addAction("Edit Aliases", self._aliases)
         self.admin_menu.addAction("Recount Tags", self._recount)
+        self.admin_menu.addAction("Query…", self._query)
         self.admin_menu.menuAction().setVisible(user.is_admin)
 
-        iid = first_image_id(bottle)
+        iid = first_image_id(bottle, user.show_ratings)
         rec = get_image(bottle, iid) if iid is not None else None
         self.viewer = Viewer(
             bottle,
@@ -679,6 +747,7 @@ class Main(QMainWindow):
             on_tag_click=self._search_tag,
             user_id=user.user_id,
             on_changed=self.run_search,
+            show_ratings=user.show_ratings,
         )
 
         self.search_page = QWidget()
@@ -777,8 +846,9 @@ class Main(QMainWindow):
         self.bottle.close()
         self.bottle = new
         self.viewer.bottle = new
+        self.viewer._reload_ratings()
         self.setWindowTitle(f"imgdb — {new.base.name} ({self.user.name})")
-        iid = first_image_id(new)
+        iid = first_image_id(new, self.user.show_ratings)
         rec = get_image(new, iid) if iid is not None else None
         self.viewer._show_rec(rec)
         self.run_search()
@@ -807,7 +877,7 @@ class Main(QMainWindow):
 
     def _show_image_view(self):
         if self.viewer.rec is None:
-            iid = first_image_id(self.bottle)
+            iid = first_image_id(self.bottle, self.user.show_ratings)
             rec = get_image(self.bottle, iid) if iid is not None else None
             self.viewer._show_rec(rec)
         self.stack.setCurrentWidget(self.viewer)
@@ -824,12 +894,31 @@ class Main(QMainWindow):
         self._show_search_view()
 
     def _open_image(self, rec: dict) -> None:
-        self.viewer._show_rec(rec)
+        self.viewer._show_visible(rec)
         self._show_image_view()
+
+    def _keep_visible_image(self) -> None:
+        rec = self.viewer.rec
+        if rec is not None and rating_allowed(self.user.show_ratings, rec.get("rating_id")):
+            return
+        self.viewer._first()
+
+    def _user_settings(self) -> None:
+        dlg = UserSettingsDialog(self.bottle, self.user, self)
+        if dlg.exec_() != QDialog.Accepted:
+            return
+        text = save_show_ratings(self.bottle, self.user.user_id, dlg.chosen_ids())
+        self.user.show_ratings = text
+        self.viewer.show_ratings = text
+        self._keep_visible_image()
+        self.run_search()
+
+    def _query(self) -> None:
+        QueryDialog(self.bottle, self).exec_()
 
     def run_search(self):
         q = self.search.text()
-        self.hits = search_images(self.bottle, q)
+        self.hits = search_images(self.bottle, q, show_ratings=self.user.show_ratings)
         self._set_page(1)
 
     def _set_page(self, page: int) -> None:
@@ -905,10 +994,98 @@ class Main(QMainWindow):
         self.user = dlg.user
         self.user_id = self.user.user_id
         self.viewer.user_id = self.user_id
+        self.viewer.show_ratings = self.user.show_ratings
+        self.viewer._reload_ratings()
+        self._keep_visible_image()
+        self.run_search()
         self.admin_menu.menuAction().setVisible(self.user.is_admin)
         self.setWindowTitle(
             f"imgdb — {self.bottle.base.name} ({self.user.name})"
         )
+
+
+class UserSettingsDialog(QDialog):
+    """Which rating ids this account may see. Blank stored value means all."""
+
+    def __init__(self, bottle: Bottle, user: User, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"User settings — {user.name}")
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Visible ratings. A saved empty list hides every rated image."))
+        self.boxes: list[QCheckBox] = []
+        allowed = parse_show_ratings(user.show_ratings)
+        rows = list_ratings(bottle)
+        if not rows:
+            layout.addWidget(QLabel("This bottle has no rows in ratings."))
+        for rid, label in rows:
+            box = QCheckBox(f"{label}")
+            box.setChecked(allowed is None or rid in allowed)
+            box.setProperty("rating_id", rid)
+            self.boxes.append(box)
+            layout.addWidget(box)
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def chosen_ids(self) -> list[int]:
+        return [int(box.property("rating_id")) for box in self.boxes if box.isChecked()]
+
+
+class QueryDialog(QDialog):
+    def __init__(self, bottle: Bottle, parent=None):
+        super().__init__(parent)
+        self.bottle = bottle
+        self.setWindowTitle("Query")
+        self.resize(860, 520)
+        layout = QVBoxLayout(self)
+        split = QSplitter(Qt.Horizontal)
+        self.tables = QListWidget()
+        for name in list_tables(bottle):
+            self.tables.addItem(name)
+        self.tables.itemClicked.connect(self._insert_table)
+        split.addWidget(self.tables)
+        right = QWidget()
+        right_l = QVBoxLayout(right)
+        right_l.setContentsMargins(0, 0, 0, 0)
+        self.sql = QTextEdit()
+        self.sql.setPlaceholderText("SELECT image_id, rating_id FROM images LIMIT 20")
+        self.sql.setMaximumHeight(140)
+        right_l.addWidget(self.sql)
+        run = QPushButton("Run")
+        run.clicked.connect(self._run)
+        right_l.addWidget(run)
+        self.grid = QTableWidget()
+        self.grid.setEditTriggers(QTableWidget.NoEditTriggers)
+        right_l.addWidget(self.grid, 1)
+        self.status = QLabel()
+        right_l.addWidget(self.status)
+        split.addWidget(right)
+        split.setStretchFactor(1, 1)
+        layout.addWidget(split)
+
+    def _insert_table(self, item: QListWidgetItem) -> None:
+        self.sql.insertPlainText(item.text())
+
+    def _run(self) -> None:
+        try:
+            result = run_sql(self.bottle, self.sql.toPlainText())
+        except Exception as exc:
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        self.grid.clear()
+        self.grid.setColumnCount(len(result.columns))
+        self.grid.setHorizontalHeaderLabels(result.columns)
+        self.grid.setRowCount(len(result.rows))
+        for r, row in enumerate(result.rows):
+            for c, value in enumerate(row):
+                self.grid.setItem(r, c, QTableWidgetItem("" if value is None else str(value)))
+        if result.changed:
+            self.status.setText(f"{result.rowcount} rows changed")
+        elif result.truncated:
+            self.status.setText(f"{result.rowcount} rows shown (stopped at the display limit)")
+        else:
+            self.status.setText(f"{result.rowcount} rows")
 
 
 def run_gui(base: Path | None) -> int:

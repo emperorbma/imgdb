@@ -28,7 +28,7 @@ def qapp():
 
 
 def _admin() -> User:
-    return User(user_id=1, name="Admin", is_admin=True, show_ratings="N")
+    return User(user_id=1, name="Admin", is_admin=True, show_ratings="")
 
 
 def _pump(qapp, n: int = 20) -> None:

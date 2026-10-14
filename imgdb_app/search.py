@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Iterable
 
+from .auth import rating_sql
 from .bottle import Bottle
 
 
@@ -30,11 +31,17 @@ def resolve_tag_ids(bottle: Bottle, tokens: Iterable[str]) -> list[int]:
     return ids
 
 
-def search_images(bottle: Bottle, query: str, limit: int | None = None) -> list[dict]:
+def search_images(
+    bottle: Bottle,
+    query: str,
+    limit: int | None = None,
+    show_ratings: str | None = None,
+) -> list[dict]:
     tokens = query.replace(",", " ").split()
     tag_ids = resolve_tag_ids(bottle, tokens) if tokens else []
     if tokens and not tag_ids:
         return []
+    rating_clause, rating_params = rating_sql(show_ratings)
 
     if tag_ids:
         placeholders = ",".join("?" * len(tag_ids))
@@ -49,25 +56,28 @@ def search_images(bottle: Bottle, query: str, limit: int | None = None) -> list[
                 GROUP BY it.image_id
                 HAVING COUNT(DISTINCT it.tag_id) = ?
             )
+            {rating_clause}
             ORDER BY i.image_id DESC
         """
-        params: list = [*tag_ids, len(tag_ids)]
+        params: list = [*tag_ids, len(tag_ids), *rating_params]
         if limit is not None:
             sql += " LIMIT ?"
             params.append(limit)
         rows = bottle.conn.execute(sql, params).fetchall()
     else:
-        sql = """
+        sql = f"""
             SELECT i.image_id, i.hash, i.ext, i.filename, i.width, i.height,
                    i.filesize, i.rating_id
             FROM images i
+            WHERE 1=1
+            {rating_clause}
             ORDER BY i.image_id DESC
         """
         if limit is not None:
             sql += " LIMIT ?"
-            rows = bottle.conn.execute(sql, (limit,)).fetchall()
+            rows = bottle.conn.execute(sql, (*rating_params, limit)).fetchall()
         else:
-            rows = bottle.conn.execute(sql).fetchall()
+            rows = bottle.conn.execute(sql, rating_params).fetchall()
     return [dict(r) for r in rows]
 
 
