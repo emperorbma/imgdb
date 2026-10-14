@@ -13,7 +13,7 @@ Python `imgdb` lives here. The Lazarus tree and `~/Projects/imgdb-old.git` were 
 | Search grid | Yes, thumbs (80 of hits), not 10 full originals |
 | Tag tree by category color; memo edit; Save; click tag → search | Yes |
 | Left/right page search; First/Last/Goto page | Yes (10/page) |
-| Image First/Last/Next/Prior, Go to ID, Fit screen | Yes |
+| Image First/Last/Next/Prior, Go to ID; pane scales to fit; Actual size is 1:1 | Yes |
 | Open File (external viewer) | Yes (xdg-open / QDesktopServices) |
 | Add File (MD5, copy into `XX/<md5>`, dedup) | Yes (viewer + main; tests) |
 | Replace File | Yes (viewer; tests) |

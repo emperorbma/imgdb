@@ -22,6 +22,7 @@ from PyQt5.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSplitter,
     QStackedWidget,
     QTableWidget,
@@ -181,10 +182,11 @@ class Viewer(QWidget):
             b = QPushButton(caption)
             b.clicked.connect(slot)
             left_l.addWidget(b)
-        self.fit = QCheckBox("Fit screen")
-        self.fit.setChecked(True)
-        self.fit.toggled.connect(self._apply_fit)
-        left_l.addWidget(self.fit)
+        self.actual = QCheckBox("Actual size")
+        self.actual.setChecked(False)
+        self.actual.setToolTip("Show one image pixel per screen pixel. Off scales the picture to the pane.")
+        self.actual.toggled.connect(self._apply_fit)
+        left_l.addWidget(self.actual)
         goto_row = QHBoxLayout()
         self.goto_edit = QLineEdit()
         self.goto_edit.setPlaceholderText("id")
@@ -321,55 +323,113 @@ class Viewer(QWidget):
             return
         if ext == ".gif":
             lab = QLabel()
-            lab.setAlignment(Qt.AlignCenter)
             movie = QMovie(str(path))
-            lab.setMovie(movie)
-            movie.start()
             self._movie = movie
-            self.media_l.addWidget(lab, 1)
+            self._pix_lab = lab
+            lab.setMovie(movie)
+
+            def _movie_ready(_frame=0, movie=movie):
+                try:
+                    movie.frameChanged.disconnect(_movie_ready)
+                except TypeError:
+                    pass
+                self._schedule_fit()
+
+            movie.frameChanged.connect(_movie_ready)
+            movie.start()
+            self._mount_scroll(lab)
+            self._schedule_fit()
             return
         pix = QPixmap(str(path))
         lab = QLabel()
-        lab.setAlignment(Qt.AlignCenter)
         if pix.isNull():
             lab.setText(f"Could not load {path}")
+            lab.setAlignment(Qt.AlignCenter)
             self.media_l.addWidget(lab, 1)
             return
         self._full_pix = pix
         self._pix_lab = lab
+        self._mount_scroll(lab)
+        self._schedule_fit()
+
+    def _mount_scroll(self, lab: QLabel) -> None:
+        lab.setAlignment(Qt.AlignCenter)
+        lab.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        lab.setMinimumSize(0, 0)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setAlignment(Qt.AlignCenter)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setWidget(lab)
         scroll.viewport().installEventFilter(self)
         self._scroll = scroll
         self.media_l.addWidget(scroll, 1)
-        self._schedule_fit()
+
+    def _use_scrollbars(self, on: bool) -> None:
+        if self._scroll is None:
+            return
+        policy = Qt.ScrollBarAsNeeded if on else Qt.ScrollBarAlwaysOff
+        self._scroll.setWidgetResizable(not on)
+        self._scroll.setHorizontalScrollBarPolicy(policy)
+        self._scroll.setVerticalScrollBarPolicy(policy)
+
+    def _release_label(self) -> None:
+        lab = self._pix_lab
+        if lab is None:
+            return
+        lab.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        lab.setMinimumSize(0, 0)
+        lab.setMaximumSize(16777215, 16777215)
 
     def _apply_fit(self, *_args):
-        pix = self._full_pix
-        if pix is None or self._pix_lab is None:
+        if self._movie is not None:
+            self._apply_movie()
             return
-        if not self.fit.isChecked():
-            if self._scroll is not None:
-                self._scroll.setWidgetResizable(False)
-            self._pix_lab.setPixmap(pix)
-            self._pix_lab.adjustSize()
+        pix = self._full_pix
+        lab = self._pix_lab
+        if pix is None or lab is None:
+            return
+        if self.actual.isChecked():
+            self._use_scrollbars(True)
+            lab.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+            lab.setPixmap(pix)
+            lab.setFixedSize(pix.size())
             return
         vw, vh = self._fit_area()
         if vw < 32 or vh < 32:
             if self.isVisible():
                 self._schedule_fit()
             return
-        if self._scroll is not None:
-            self._scroll.setWidgetResizable(True)
-        pw, ph = pix.width(), pix.height()
-        if pw <= vw and ph <= vh:
-            self._pix_lab.setPixmap(pix)
-        else:
-            self._pix_lab.setPixmap(
-                pix.scaled(vw, vh, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            )
+        self._use_scrollbars(False)
+        self._release_label()
+        lab.setPixmap(pix.scaled(vw, vh, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+    def _apply_movie(self) -> None:
+        movie = self._movie
+        lab = self._pix_lab
+        if movie is None:
+            return
+        if self.actual.isChecked():
+            movie.setScaledSize(QSize())
+            self._use_scrollbars(True)
+            frame = movie.frameRect()
+            if lab is not None and frame.width() > 0 and frame.height() > 0:
+                lab.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+                lab.setFixedSize(frame.size())
+            return
+        vw, vh = self._fit_area()
+        if vw < 32 or vh < 32:
+            if self.isVisible():
+                self._schedule_fit()
+            return
+        self._use_scrollbars(False)
+        self._release_label()
+        frame = movie.frameRect()
+        if frame.width() < 1 or frame.height() < 1:
+            return
+        movie.setScaledSize(QSize(frame.width(), frame.height()).scaled(vw, vh, Qt.KeepAspectRatio))
 
     def _goto_id(self):
         try:
