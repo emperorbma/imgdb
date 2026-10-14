@@ -1,4 +1,4 @@
-Python `imgdb` lives here. The Lazarus tree and `~/Projects/imgdb-old.git` were removed.
+Python `imgdb` lives here.
 
 - Bottles stay separate directories beside this tree. The picker finds them. They are not in git.
 - Launch: `~/imgdb/imgdb.sh` (picker; wrapper uses **uv** when present). `--base` opens one bottle.
