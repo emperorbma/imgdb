@@ -1,9 +1,8 @@
-Python `imgdb` lives here. Design write-up for the old app: `~/imgdb/source.old/NOTES.md`.
+Python `imgdb` lives here. The Lazarus tree and `~/Projects/imgdb-old.git` were removed.
 
 - Bottles unchanged: `2d`, `3d`, `.zx2`, `.zx3`
 - Launch: `imgdb` or `~/imgdb/2d/imgdb.sh` (wrapper uses **uv** when present)
 - Env: `uv.lock` + `.python-version`; other machine: `uv sync --group dev`
-- Lazarus fallback: `~/imgdb/source.old/imgdb --base=/home/emperorbma/imgdb/2d`
 
 ## Original vs Python (feature gap)
 

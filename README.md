@@ -2,11 +2,11 @@
 
 Local tagged-image bottles. Sign on, pick a library, search/view.
 
-Git (same local-bare pattern as the Lazarus app):
+Git:
 
 - working tree: `~/imgdb/source` (`master`)
-- origin: `file:///home/emperorbma/Projects/imgdb.git/`
-- old Lazarus: `~/imgdb/source.old` → `file:///home/emperorbma/Projects/imgdb-old.git/`
+- origin: `https://github.com/emperorbma/imgdb.git` (private)
+- local bare: `file:///home/emperorbma/Projects/imgdb.git/`
 
 This directory is a **uv** project (`pyproject.toml` + `uv.lock`). On another
 machine:
@@ -25,7 +25,6 @@ If uv is missing it uses `.venv/bin/python` or system `python3`.
 FFmpeg (video posters) and ImageMagick (`magick`, GIF thumbs fallback) stay
 **system** packages; they are not in the lockfile.
 
-Lazarus original: `~/imgdb/source.old`  
 Bottles (data): `~/imgdb/2d`, `3d`, `.zx2`, `.zx3`
 
 ```
@@ -42,8 +41,6 @@ From `~/imgdb/imgdb.sh` (the library root, not a bottle) the GUI picker opens.
 
 Search is one SQL AND of tags (aliases resolved). Grid thumbs go in `{base}/thumbs/`. GIF uses QMovie; mp4/webm use Qt Multimedia; jpeg/png/webp use QPixmap.
 
-Add / Replace / Save File use the same MD5 as Lazarus (`MD5Print(MD5File)` = Python `hashlib.md5` hex). Duplicate add offers the existing image id.
+Add / Replace / Save File use the same MD5 as the old app (`MD5Print(MD5File)` = Python `hashlib.md5` hex). Duplicate add offers the existing image id.
 
 Tests (`pytest` in this directory) build a **dummy bottle** under a temp dir (`tests/schema.sql` + two tiny PNGs). `test_md5_matches_live_2d_rows` also checks hashes against the real 2d catalog.
-
-Old FPC binary: `~/imgdb/source.old/imgdb --base=…`.
