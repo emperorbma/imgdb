@@ -6,7 +6,6 @@ Git:
 
 - working tree: `~/imgdb/source` (`master`)
 - origin: `https://github.com/emperorbma/imgdb.git` (private)
-- local bare: `file:///home/emperorbma/Projects/imgdb.git/`
 
 This directory is a **uv** project (`pyproject.toml` + `uv.lock`). On another
 machine:
