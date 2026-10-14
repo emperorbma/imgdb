@@ -1,7 +1,7 @@
 Python `imgdb` lives here. The Lazarus tree and `~/Projects/imgdb-old.git` were removed.
 
-- Bottles unchanged: `2d`, `3d`, `.zx2`, `.zx3`
-- Launch: `imgdb` or `~/imgdb/2d/imgdb.sh` (wrapper uses **uv** when present)
+- Bottles stay separate directories beside this tree. The picker finds them. They are not in git.
+- Launch: `~/imgdb/imgdb.sh` (picker; wrapper uses **uv** when present). `--base` opens one bottle.
 - Env: `uv.lock` + `.python-version`; other machine: `uv sync --group dev`
 
 ## Original vs Python (feature gap)
@@ -18,7 +18,7 @@ Python `imgdb` lives here. The Lazarus tree and `~/Projects/imgdb-old.git` were 
 | Add File (MD5, copy into `XX/<md5>`, dedup) | Yes (viewer + main; tests) |
 | Replace File | Yes (viewer; tests) |
 | Save File (export copy out) | Yes (viewer; tests) |
-| User login / Change User / Admin only if `is_admin='Y'` | Yes (plaintext password, same as Lazarus; 2d Admin password is empty) |
+| User login / Change User / Admin only if `is_admin='Y'` | Yes (plaintext password, same as Lazarus) |
 | User Settings / ratings visibility filter | **No** |
 | Admin: Backup sqlite | Yes (`{base}/backup/imgdb.sqlite`) |
 | Admin: Edit Aliases | Yes |

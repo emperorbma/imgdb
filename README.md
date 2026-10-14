@@ -15,7 +15,7 @@ machine:
 cd ~/imgdb/source   # or a clone of this tree
 uv sync --group dev
 uv run pytest -q
-uv run imgdb --base=/path/to/2d
+uv run imgdb --base=/path/to/bottle
 ```
 
 `./imgdb` calls `uv run` when `uv` is on `PATH` (this box: `~/.local/bin/uv`).
@@ -24,22 +24,18 @@ If uv is missing it uses `.venv/bin/python` or system `python3`.
 FFmpeg (video posters) and ImageMagick (`magick`, GIF thumbs fallback) stay
 **system** packages; they are not in the lockfile.
 
-Bottles (data): `~/imgdb/2d`, `3d`, `.zx2`, `.zx3`
+A bottle is a directory beside this tree with `imgdb.ini`, a sqlite catalog, and an images folder. The picker lists those directories. `--base` opens one without the picker.
 
 ```
-./imgdb.sh             # repo launcher (picker scans .. for bottles)
-./imgdb.sh --base=/home/emperorbma/imgdb/2d
-./imgdb.sh --base=. --search='tag1 tag2' --limit=20
+~/imgdb/imgdb.sh
+~/imgdb/imgdb.sh --base=/path/to/bottle
+~/imgdb/imgdb.sh --base=/path/to/bottle --search='tag1 tag2' --limit=20
 ```
 
-Bottle dirs (`2d/imgdb.sh` etc.) exec `../source/imgdb.sh --base=$DIR`.
-`~/imgdb/imgdb.sh` execs `source/imgdb.sh` with no base (picker).
-
-From a bottle dir (`2d`, `3d`, …), `./imgdb.sh` is `--base=.`.
-From `~/imgdb/imgdb.sh` (the library root, not a bottle) the GUI picker opens.
+`~/imgdb/imgdb.sh` execs `source/imgdb.sh`.
 
 Search is one SQL AND of tags (aliases resolved). Grid thumbs go in `{base}/thumbs/`. GIF uses QMovie; mp4/webm use Qt Multimedia; jpeg/png/webp use QPixmap.
 
 Add / Replace / Save File use the same MD5 as the old app (`MD5Print(MD5File)` = Python `hashlib.md5` hex). Duplicate add offers the existing image id.
 
-Tests (`pytest` in this directory) build a **dummy bottle** under a temp dir (`tests/schema.sql` + two tiny PNGs). `test_md5_matches_live_2d_rows` also checks hashes against the real 2d catalog.
+Tests (`pytest` in this directory) build a **dummy bottle** under a temp dir (`tests/schema.sql` + two tiny PNGs). One test also checks file hashes against a live catalog when that catalog is on this machine.
