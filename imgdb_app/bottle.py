@@ -6,7 +6,7 @@ import sqlite3
 from configparser import ConfigParser
 from pathlib import Path
 
-KNOWN_BOTTLES = ("2d", "3d", ".zx2", ".zx3")
+KNOWN_BOTTLES = ("2d", "3d")
 
 
 def sqlite_path_for(base: Path) -> Path:
