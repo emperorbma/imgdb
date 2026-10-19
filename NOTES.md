@@ -1,6 +1,7 @@
 Python `imgdb` lives here.
 
 - Bottles stay separate directories beside this tree. The picker finds them. They are not in git.
+- Optional prefer-list / library root: copy `imgdb.local.example.ini` → `imgdb.local.ini` (gitignored).
 - Launch: `~/imgdb/imgdb.sh` (picker; wrapper uses **uv** when present). `--base` opens one bottle.
 - Env: `uv.lock` + `.python-version`; other machine: `uv sync --group dev`
 
