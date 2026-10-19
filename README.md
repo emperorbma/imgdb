@@ -26,6 +26,8 @@ FFmpeg (video posters) and ImageMagick (`magick`, GIF thumbs fallback) stay
 
 A bottle is a directory beside this tree with `imgdb.ini`, a sqlite catalog, and an images folder. The picker lists those directories. `--base` opens one without the picker.
 
+Optional local prefer-list: copy `imgdb.local.example.ini` to `imgdb.local.ini` (gitignored) to name bottles or override the library root. Without that file, defaults apply and siblings with `imgdb.ini` + sqlite are still discovered.
+
 ```
 ~/imgdb/imgdb.sh
 ~/imgdb/imgdb.sh --base=/path/to/bottle
