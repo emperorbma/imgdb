@@ -72,7 +72,7 @@ def test_add_bottle_from_path_repairs_stale_ini(tmp_path: Path):
         f"data={old / 'data'}\nimages={old / 'images'}\n",
         encoding="utf-8",
     )
-    cfg = tmp_path / "imgdb.local.ini"
+    cfg = tmp_path / "imgdb.master.ini"
     cfg.write_text(
         f"[library]\nroot = {lib}\n[bottles]\nknown =\n",
         encoding="utf-8",
