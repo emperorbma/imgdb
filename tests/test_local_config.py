@@ -153,26 +153,32 @@ def test_library_root_env_overrides_config(tmp_path: Path, monkeypatch: pytest.M
     assert known == ()
 
 
-def test_local_config_path_prefers_parent_of_repo(
+def test_local_config_path_prefers_parent_over_repo(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     repo = tmp_path / "source"
     parent = tmp_path
     repo.mkdir()
-    cfg = parent / "imgdb.local.ini"
+    parent_cfg = parent / "imgdb.local.ini"
+    repo_cfg = repo / "imgdb.local.ini"
     data_root = tmp_path / "imgdb-data"
     data_root.mkdir()
-    cfg.write_text(
-        f"[library]\nroot = {data_root}\n[bottles]\nknown = 2d\n",
+    parent_cfg.write_text(
+        f"[library]\nroot = {data_root}\n[bottles]\nknown = 2d, 3d\n",
+        encoding="utf-8",
+    )
+    # Accidental/empty repo copy must not win.
+    repo_cfg.write_text(
+        f"[library]\nroot = {parent}\n[bottles]\nknown =\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(bottle_mod, "repo_root", lambda: repo)
     monkeypatch.delenv("IMGDB_LOCAL_CONFIG", raising=False)
     monkeypatch.delenv("IMGDB_LIBRARY_ROOT", raising=False)
-    assert local_config_path() == cfg.resolve()
+    assert local_config_path() == parent_cfg.resolve()
     root, known = load_local_settings()
     assert root == data_root.resolve()
-    assert known == ("2d",)
+    assert known == ("2d", "3d")
 
 
 def test_discover_skips_ini_without_sqlite(tmp_path: Path):
@@ -182,3 +188,27 @@ def test_discover_skips_ini_without_sqlite(tmp_path: Path):
     (stale / "imgdb.ini").write_text("data=data\nimages=images\n", encoding="utf-8")
     # No sqlite — must not appear as a bottle.
     assert discover_bottles(root=lib) == []
+
+
+def test_discover_known_remaps_stale_absolute_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    repo = tmp_path / "source"
+    repo.mkdir()
+    old_root = tmp_path / "imgdb"
+    new_root = tmp_path / "imgdb-data"
+    old_root.mkdir()
+    cfg = tmp_path / "imgdb.local.ini"
+    # Prefer-list still points at the old absolute location.
+    cfg.write_text(
+        f"[library]\nroot = {new_root}\n"
+        f"[bottles]\nknown = {old_root / '2d'}\n",
+        encoding="utf-8",
+    )
+    bottle = create_bottle("2d", root=new_root)
+    bottle.close()
+    monkeypatch.setattr(bottle_mod, "repo_root", lambda: repo)
+    monkeypatch.delenv("IMGDB_LOCAL_CONFIG", raising=False)
+    monkeypatch.delenv("IMGDB_LIBRARY_ROOT", raising=False)
+    found = discover_bottles()
+    assert [p.resolve() for p in found] == [(new_root / "2d").resolve()]
