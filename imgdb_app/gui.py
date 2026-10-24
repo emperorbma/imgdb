@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from PyQt5.QtCore import QEvent, QSize, Qt, QTimer, QUrl
-from PyQt5.QtGui import QBrush, QColor, QIcon, QMovie, QPixmap
+from PyQt5.QtGui import QBrush, QColor, QIcon, QKeySequence, QMovie, QPixmap
 from PyQt5.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -24,6 +24,7 @@ from PyQt5.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QShortcut,
     QSizePolicy,
     QSplitter,
     QStackedWidget,
@@ -333,6 +334,7 @@ class Viewer(QWidget):
         rec: dict | None,
         parent=None,
         on_tag_click=None,
+        on_search=None,
         user_id: int = 2,
         on_changed=None,
         show_ratings: str = "",
@@ -341,6 +343,7 @@ class Viewer(QWidget):
         self.bottle = bottle
         self.rec = rec
         self.on_tag_click = on_tag_click
+        self.on_search = on_search
         self.on_changed = on_changed
         self.user_id = user_id
         self.show_ratings = show_ratings
@@ -387,20 +390,23 @@ class Viewer(QWidget):
         goto_row = QHBoxLayout()
         self.goto_edit = QLineEdit()
         self.goto_edit.setPlaceholderText("id")
+        self.goto_edit.setToolTip("Go to image id (Ctrl+G)")
         self.goto_edit.returnPressed.connect(self._goto_id)
         goto_btn = QPushButton("Go to")
+        goto_btn.setToolTip("Go to image id (Ctrl+G)")
         goto_btn.clicked.connect(self._goto_id)
         goto_row.addWidget(self.goto_edit)
         goto_row.addWidget(goto_btn)
         left_l.addLayout(goto_row)
         nav = QHBoxLayout()
-        for cap, slot in (
-            ("First", self._first),
-            ("Prior", self._prior),
-            ("Next", self._next),
-            ("Last", self._last),
+        for cap, slot, tip in (
+            ("First", self._first, "First image (Home)"),
+            ("Prior", self._prior, "Prior image (Left)"),
+            ("Next", self._next, "Next image (Right)"),
+            ("Last", self._last, "Last image (End)"),
         ):
             b = QPushButton(cap)
+            b.setToolTip(tip)
             b.clicked.connect(slot)
             nav.addWidget(b)
         left_l.addLayout(nav)
@@ -424,20 +430,38 @@ class Viewer(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(split)
+        self._install_shortcuts()
         self._show_rec(rec)
 
-    def keyPressEvent(self, event):
+    def _typing(self) -> bool:
         w = QApplication.focusWidget()
-        if isinstance(w, (QLineEdit, QTextEdit)):
-            super().keyPressEvent(event)
-            return
-        if event.key() == Qt.Key_Right:
-            self._next()
-            return
-        if event.key() == Qt.Key_Left:
-            self._prior()
-            return
-        super().keyPressEvent(event)
+        return isinstance(w, (QLineEdit, QTextEdit))
+
+    def _bind_shortcut(self, key, slot, *, when_typing: bool = False) -> QShortcut:
+        sc = QShortcut(QKeySequence(key), self)
+        sc.setContext(Qt.WidgetWithChildrenShortcut)
+
+        def _run(s=slot, allow_typing=when_typing):
+            if not allow_typing and self._typing():
+                return
+            s()
+
+        sc.activated.connect(_run)
+        return sc
+
+    def _install_shortcuts(self) -> None:
+        # Image-viewer nav: works while focus is on the tree, media pane, etc.
+        self._bind_shortcut(Qt.Key_Left, self._prior)
+        self._bind_shortcut(Qt.Key_Right, self._next)
+        self._bind_shortcut(Qt.Key_Home, self._first)
+        self._bind_shortcut(Qt.Key_End, self._last)
+        self._bind_shortcut("Ctrl+G", self._focus_goto, when_typing=True)
+        if self.on_search is not None:
+            self._bind_shortcut("Ctrl+F", self.on_search, when_typing=True)
+
+    def _focus_goto(self) -> None:
+        self.goto_edit.setFocus()
+        self.goto_edit.selectAll()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -1143,6 +1167,7 @@ class Main(QMainWindow):
             rec,
             self,
             on_tag_click=self._search_tag,
+            on_search=self._show_search_view,
             user_id=user.user_id,
             on_changed=self.run_search,
             show_ratings=user.show_ratings,
@@ -1318,24 +1343,16 @@ class Main(QMainWindow):
         self._show_image_view()
 
     def keyPressEvent(self, event):
-        w = QApplication.focusWidget()
-        if isinstance(w, (QLineEdit, QTextEdit)):
-            super().keyPressEvent(event)
-            return
-        if self.stack.currentWidget() is self.viewer:
-            if event.key() == Qt.Key_Right:
-                self.viewer._next()
-                return
-            if event.key() == Qt.Key_Left:
-                self.viewer._prior()
-                return
-        else:
-            if event.key() == Qt.Key_Right:
-                self._next_page()
-                return
-            if event.key() == Qt.Key_Left:
-                self._prior_page()
-                return
+        # Image-view nav lives on Viewer shortcuts. Search page keeps page arrows.
+        if self.stack.currentWidget() is self.search_page:
+            w = QApplication.focusWidget()
+            if not isinstance(w, (QLineEdit, QTextEdit)):
+                if event.key() == Qt.Key_Right:
+                    self._next_page()
+                    return
+                if event.key() == Qt.Key_Left:
+                    self._prior_page()
+                    return
         super().keyPressEvent(event)
 
     def _show_image_view(self):

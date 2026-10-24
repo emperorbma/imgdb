@@ -109,3 +109,61 @@ def test_actual_size_keeps_native_pixels(qapp, dummy_bottle, tmp_path):
     assert pix is not None
     assert pix.width() == 40
     assert pix.height() == 20
+
+
+def test_viewer_arrow_keys_navigate_images(qapp, dummy_bottle):
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtTest import QTest
+
+    from imgdb_app.nav import last_image_id, next_image_id
+
+    win = Main(dummy_bottle, _admin())
+    win.show()
+    _pump(qapp)
+    first = int(win.viewer.rec["image_id"])
+    nxt = next_image_id(dummy_bottle, first)
+    assert nxt is not None
+    win.viewer.setFocus()
+    QTest.keyClick(win.viewer, Qt.Key_Right)
+    _pump(qapp)
+    assert int(win.viewer.rec["image_id"]) == nxt
+    QTest.keyClick(win.viewer, Qt.Key_Left)
+    _pump(qapp)
+    assert int(win.viewer.rec["image_id"]) == first
+    QTest.keyClick(win.viewer, Qt.Key_End)
+    _pump(qapp)
+    assert int(win.viewer.rec["image_id"]) == last_image_id(dummy_bottle)
+    QTest.keyClick(win.viewer, Qt.Key_Home)
+    _pump(qapp)
+    assert int(win.viewer.rec["image_id"]) == first
+
+
+def test_viewer_ctrl_g_focuses_goto_and_ctrl_f_opens_search(qapp, dummy_bottle):
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtTest import QTest
+
+    win = Main(dummy_bottle, _admin())
+    win.show()
+    _pump(qapp)
+    win.viewer.setFocus()
+    QTest.keyClick(win.viewer, Qt.Key_G, Qt.ControlModifier)
+    _pump(qapp)
+    assert win.viewer.goto_edit.hasFocus()
+    QTest.keyClick(win.viewer, Qt.Key_F, Qt.ControlModifier)
+    _pump(qapp)
+    assert win.stack.currentWidget() is win.search_page
+    assert win.search.hasFocus()
+
+
+def test_viewer_arrows_ignored_while_typing_tags(qapp, dummy_bottle):
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtTest import QTest
+
+    win = Main(dummy_bottle, _admin())
+    win.show()
+    _pump(qapp)
+    start = int(win.viewer.rec["image_id"])
+    win.viewer.tag_edit.setFocus()
+    QTest.keyClick(win.viewer.tag_edit, Qt.Key_Right)
+    _pump(qapp)
+    assert int(win.viewer.rec["image_id"]) == start

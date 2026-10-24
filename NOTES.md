@@ -15,6 +15,7 @@ Python `imgdb` lives here.
 | Tag tree by category color; memo edit; Save; click tag → search | Yes |
 | Left/right page search; First/Last/Goto page | Yes (10/page) |
 | Image First/Last/Next/Prior, Go to ID; pane scales to fit; Actual size is 1:1 | Yes |
+| Image View keyboard (←/→, Home/End, Ctrl+G go-to, Ctrl+F search) | Yes (viewer shortcuts; tests) |
 | Open File (external viewer) | Yes (xdg-open / QDesktopServices) |
 | Add File (MD5, copy into `XX/<md5>`, dedup) | Yes (viewer + main; tests) |
 | Replace File | Yes (viewer; tests) |
