@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import sqlite3
 from configparser import ConfigParser
@@ -10,6 +11,8 @@ from pathlib import Path
 # Fallback when imgdb.local.ini is missing or has no bottles.known.
 DEFAULT_KNOWN_BOTTLES = ("2d", "3d")
 LOCAL_CONFIG_NAME = "imgdb.local.ini"
+ENV_LOCAL_CONFIG = "IMGDB_LOCAL_CONFIG"
+ENV_LIBRARY_ROOT = "IMGDB_LIBRARY_ROOT"
 _SKIP_DIRS = frozenset({"source", "source.old", "In", "inst"})
 _SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 _BOTTLE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -20,12 +23,47 @@ def repo_root() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
+def local_config_candidates() -> list[Path]:
+    """Places we look for imgdb.local.ini (first existing file wins on read)."""
+    found: list[Path] = []
+    seen: set[Path] = set()
+
+    def _add(p: Path) -> None:
+        rp = p.expanduser()
+        try:
+            rp = rp.resolve()
+        except OSError:
+            rp = rp.absolute()
+        if rp in seen:
+            return
+        seen.add(rp)
+        found.append(rp)
+
+    env = os.environ.get(ENV_LOCAL_CONFIG, "").strip()
+    if env:
+        _add(Path(env))
+    _add(repo_root() / LOCAL_CONFIG_NAME)
+    # Classic layout: config beside the git tree (…/imgdb/imgdb.local.ini),
+    # not only inside source/.
+    _add(repo_root().parent / LOCAL_CONFIG_NAME)
+    return found
+
+
 def local_config_path() -> Path:
+    """Config file to read/write: existing candidate, else repo_root copy."""
+    for path in local_config_candidates():
+        if path.is_file():
+            return path
     return repo_root() / LOCAL_CONFIG_NAME
 
 
 def load_local_settings(path: Path | None = None) -> tuple[Path, tuple[str, ...]]:
     """Library root and prefer-listed bottle entries from imgdb.local.ini.
+
+    Search order for the config file (unless ``path`` is passed):
+    ``IMGDB_LOCAL_CONFIG``, ``<repo>/imgdb.local.ini``, ``<repo>/../imgdb.local.ini``.
+
+    ``IMGDB_LIBRARY_ROOT`` overrides ``[library] root=`` when set.
 
     Missing file → parent of the repo and DEFAULT_KNOWN_BOTTLES.
     Empty bottles.known → prefer-list is empty (scan-only).
@@ -34,21 +72,25 @@ def load_local_settings(path: Path | None = None) -> tuple[Path, tuple[str, ...]
     cfg_path = path if path is not None else local_config_path()
     root = repo_root().parent
     known: tuple[str, ...] = DEFAULT_KNOWN_BOTTLES
-    if not cfg_path.is_file():
-        return root.resolve(), known
+    if cfg_path.is_file():
+        cp = ConfigParser(interpolation=None)
+        cp.read(cfg_path, encoding="utf-8")
+        if cp.has_option("library", "root"):
+            raw_root = cp.get("library", "root").strip()
+            if raw_root:
+                root = Path(raw_root).expanduser()
+        if cp.has_option("bottles", "known"):
+            raw = cp.get("bottles", "known").strip()
+            if raw:
+                known = tuple(
+                    part.strip() for part in raw.split(",") if part.strip()
+                )
+            else:
+                known = ()
 
-    cp = ConfigParser(interpolation=None)
-    cp.read(cfg_path, encoding="utf-8")
-    if cp.has_option("library", "root"):
-        raw_root = cp.get("library", "root").strip()
-        if raw_root:
-            root = Path(raw_root).expanduser()
-    if cp.has_option("bottles", "known"):
-        raw = cp.get("bottles", "known").strip()
-        if raw:
-            known = tuple(part.strip() for part in raw.split(",") if part.strip())
-        else:
-            known = ()
+    env_root = os.environ.get(ENV_LIBRARY_ROOT, "").strip()
+    if env_root:
+        root = Path(env_root).expanduser()
     return root.resolve(), known
 
 
@@ -150,7 +192,12 @@ class Bottle:
         self.thumbs_dir = self.base / "thumbs"
         self.db_path = self.data_dir / "imgdb.sqlite"
         if not self.db_path.is_file():
-            raise FileNotFoundError(f"no sqlite at {self.db_path}")
+            cfg = local_config_path()
+            raise FileNotFoundError(
+                f"no sqlite at {self.db_path} "
+                f"(bottle base {self.base}; library root {library_root()}; "
+                f"config {cfg}{' (missing)' if not cfg.is_file() else ''})"
+            )
         self.conn = sqlite3.connect(str(self.db_path))
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA busy_timeout = 5000")
@@ -241,7 +288,8 @@ def discover_bottles(root: Path | None = None) -> list[Path]:
     seen: set[Path] = set()
     for entry in known:
         p = resolve_known_entry(entry, root)
-        if (p / "imgdb.ini").is_file() or (p / "data" / "imgdb.sqlite").is_file():
+        # Require a real catalog (honors data= in imgdb.ini), not merely an ini.
+        if is_bottle(p):
             found.append(p)
             seen.add(p)
     if not root.is_dir():
@@ -252,7 +300,7 @@ def discover_bottles(root: Path | None = None) -> list[Path]:
         rp = p.resolve()
         if rp in seen:
             continue
-        if (p / "imgdb.ini").is_file() and (p / "data" / "imgdb.sqlite").is_file():
+        if is_bottle(rp):
             found.append(rp)
     return found
 
