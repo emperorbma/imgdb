@@ -1,7 +1,7 @@
 Python `imgdb` lives here.
 
 - Bottles stay separate directories beside this tree. The picker finds them. They are not in git.
-- Optional prefer-list / library root: `imgdb.local.ini` in the repo or beside it (`../imgdb.local.ini`), or File → Library Root…. Env: `IMGDB_LIBRARY_ROOT`, `IMGDB_LOCAL_CONFIG`.
+- Library master config / prefer-list / root: `imgdb.master.ini` in the repo or beside it (`../imgdb.master.ini`; legacy `imgdb.local.ini` still read), or File → Library Root…. Env: `IMGDB_LIBRARY_ROOT`, `IMGDB_MASTER_CONFIG` (legacy `IMGDB_LOCAL_CONFIG`).
 - Launch: `~/imgdb/imgdb.sh` (picker; wrapper uses **uv** when present). `--base` opens one bottle.
 - Env: `uv.lock` + `.python-version`; other machine: `uv sync --group dev`
 
@@ -21,7 +21,7 @@ Python `imgdb` lives here.
 | Save File (export copy out) | Yes (viewer; tests) |
 | Transfer to another bottle (copy/move; tag check; optional create tags) | Yes (viewer; tests) |
 | New bottle (empty catalog under library root; optional copy categories) | Yes (picker / File / transfer; tests) |
-| Add bottle from path (register in gitignored imgdb.local.ini) | Yes (picker / File / transfer; tests) |
+| Add bottle from path (register in gitignored imgdb.master.ini) | Yes (picker / File / transfer; tests) |
 | Library root config (base path for relative bottle names) | Yes (`[library] root=` / File → Library Root…; tests) |
 | Stale imgdb.ini data=/images= after moving bottles | Falls back to `{base}/data`; rewrites on open / add-from-path / File → Repair Bottle Paths… |
 | User login / Change User / Admin only if `is_admin='Y'` | Yes (plaintext password, same as Lazarus) |

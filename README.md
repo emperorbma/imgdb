@@ -26,7 +26,7 @@ FFmpeg (video posters) and ImageMagick (`magick`, GIF thumbs fallback) stay
 
 A bottle is a directory with `imgdb.ini`, a sqlite catalog, and an images folder. Relative bottle names resolve against a **library root** (default: parent of this git tree). The picker lists bottles there. `--base` opens one without the picker.
 
-Local settings: prefer `imgdb.local.ini` **beside** this repo (`../imgdb.local.ini`), or in the repo; or use **File → Library Root…** / **Add Bottle from Path…**. Set `[library] root=` to the directory that contains bottle folders (for example `/home/you/imgdb-data`). `bottles.known` may list names under that root and/or absolute paths (stale absolute paths are remapped by basename under the current root). Optional env overrides: `IMGDB_LIBRARY_ROOT`, `IMGDB_LOCAL_CONFIG`.
+Library master config: prefer `imgdb.master.ini` **beside** this repo (`../imgdb.master.ini`), or in the repo; legacy `imgdb.local.ini` is still read if no master file exists. Or use **File → Library Root…** / **Add Bottle from Path…**. Set `[library] root=` to the directory that contains bottle folders (for example `/home/you/imgdb-data`). `bottles.known` may list names under that root and/or absolute paths (stale absolute paths are remapped by basename under the current root). Optional env overrides: `IMGDB_LIBRARY_ROOT`, `IMGDB_MASTER_CONFIG` (legacy: `IMGDB_LOCAL_CONFIG`).
 
 ```
 ~/imgdb/imgdb.sh

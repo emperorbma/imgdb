@@ -8,10 +8,13 @@ import sqlite3
 from configparser import ConfigParser
 from pathlib import Path
 
-# Fallback when imgdb.local.ini is missing or has no bottles.known.
+# Fallback when imgdb.master.ini is missing or has no bottles.known.
 DEFAULT_KNOWN_BOTTLES = ("2d", "3d")
-LOCAL_CONFIG_NAME = "imgdb.local.ini"
-ENV_LOCAL_CONFIG = "IMGDB_LOCAL_CONFIG"
+MASTER_CONFIG_NAME = "imgdb.master.ini"
+# Pre-rename machine file; still read if no master.ini is present.
+LEGACY_LOCAL_CONFIG_NAME = "imgdb.local.ini"
+ENV_MASTER_CONFIG = "IMGDB_MASTER_CONFIG"
+ENV_LOCAL_CONFIG = "IMGDB_LOCAL_CONFIG"  # legacy alias for ENV_MASTER_CONFIG
 ENV_LIBRARY_ROOT = "IMGDB_LIBRARY_ROOT"
 _SKIP_DIRS = frozenset({"source", "source.old", "In", "inst"})
 _SCHEMA_PATH = Path(__file__).with_name("schema.sql")
@@ -23,8 +26,8 @@ def repo_root() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
-def local_config_candidates() -> list[Path]:
-    """Places we look for imgdb.local.ini (first existing file wins on read)."""
+def master_config_candidates() -> list[Path]:
+    """Places we look for the library master config (first existing wins)."""
     found: list[Path] = []
     seen: set[Path] = set()
 
@@ -39,29 +42,37 @@ def local_config_candidates() -> list[Path]:
         seen.add(rp)
         found.append(rp)
 
-    env = os.environ.get(ENV_LOCAL_CONFIG, "").strip()
-    if env:
-        _add(Path(env))
-    # Prefer beside the git tree (…/imgdb/imgdb.local.ini) over source/, so an
-    # accidental repo copy does not hide the real library config.
-    _add(repo_root().parent / LOCAL_CONFIG_NAME)
-    _add(repo_root() / LOCAL_CONFIG_NAME)
+    for key in (ENV_MASTER_CONFIG, ENV_LOCAL_CONFIG):
+        env = os.environ.get(key, "").strip()
+        if env:
+            _add(Path(env))
+            break
+    parent = repo_root().parent
+    repo = repo_root()
+    # Prefer beside the git tree over source/, so an accidental repo copy
+    # does not hide the real library config. Master name before legacy.
+    _add(parent / MASTER_CONFIG_NAME)
+    _add(repo / MASTER_CONFIG_NAME)
+    _add(parent / LEGACY_LOCAL_CONFIG_NAME)
+    _add(repo / LEGACY_LOCAL_CONFIG_NAME)
     return found
 
 
-def local_config_path() -> Path:
+def master_config_path() -> Path:
     """Config file to read/write: existing candidate, else beside the git tree."""
-    for path in local_config_candidates():
+    for path in master_config_candidates():
         if path.is_file():
             return path
-    return repo_root().parent / LOCAL_CONFIG_NAME
+    return repo_root().parent / MASTER_CONFIG_NAME
 
 
-def load_local_settings(path: Path | None = None) -> tuple[Path, tuple[str, ...]]:
-    """Library root and prefer-listed bottle entries from imgdb.local.ini.
+def load_master_settings(path: Path | None = None) -> tuple[Path, tuple[str, ...]]:
+    """Library root and prefer-listed bottle entries from imgdb.master.ini.
 
     Search order for the config file (unless ``path`` is passed):
-    ``IMGDB_LOCAL_CONFIG``, ``<repo>/../imgdb.local.ini``, ``<repo>/imgdb.local.ini``.
+    ``IMGDB_MASTER_CONFIG`` (or legacy ``IMGDB_LOCAL_CONFIG``),
+    ``<repo>/../imgdb.master.ini``, ``<repo>/imgdb.master.ini``,
+    then the same locations with legacy ``imgdb.local.ini``.
 
     ``IMGDB_LIBRARY_ROOT`` overrides ``[library] root=`` when set.
 
@@ -69,7 +80,7 @@ def load_local_settings(path: Path | None = None) -> tuple[Path, tuple[str, ...]
     Empty bottles.known → prefer-list is empty (scan-only).
     Entries are either names under the library root or absolute paths.
     """
-    cfg_path = path if path is not None else local_config_path()
+    cfg_path = path if path is not None else master_config_path()
     root = repo_root().parent
     known: tuple[str, ...] = DEFAULT_KNOWN_BOTTLES
     if cfg_path.is_file():
@@ -94,13 +105,13 @@ def load_local_settings(path: Path | None = None) -> tuple[Path, tuple[str, ...]
     return root.resolve(), known
 
 
-def save_local_settings(
+def save_master_settings(
     root: Path,
     known: tuple[str, ...] | list[str],
     path: Path | None = None,
 ) -> Path:
-    """Write imgdb.local.ini (gitignored) with library root and known list."""
-    cfg_path = path if path is not None else local_config_path()
+    """Write imgdb.master.ini (gitignored) with library root and known list."""
+    cfg_path = path if path is not None else master_config_path()
     cp = ConfigParser(interpolation=None)
     if cfg_path.is_file():
         cp.read(cfg_path, encoding="utf-8")
@@ -113,10 +124,19 @@ def save_local_settings(
     cfg_path.parent.mkdir(parents=True, exist_ok=True)
     with cfg_path.open("w", encoding="utf-8") as fh:
         fh.write(
-            "# Local imgdb settings (gitignored). See imgdb.local.example.ini.\n\n"
+            "# imgdb library master settings (gitignored). "
+            "See imgdb.master.example.ini.\n\n"
         )
         cp.write(fh)
     return cfg_path
+
+
+# Back-compat aliases (pre-master-ini rename).
+LOCAL_CONFIG_NAME = MASTER_CONFIG_NAME
+local_config_candidates = master_config_candidates
+local_config_path = master_config_path
+load_local_settings = load_master_settings
+save_local_settings = save_master_settings
 
 
 def resolve_known_entry(entry: str, root: Path) -> Path:
@@ -233,7 +253,7 @@ def add_bottle_from_path(
     *,
     config_path: Path | None = None,
 ) -> Path:
-    """Register an existing bottle directory in imgdb.local.ini and return it."""
+    """Register an existing bottle directory in imgdb.master.ini and return it."""
     path = path.expanduser().resolve()
     if not path.is_dir():
         raise NotADirectoryError(path)
@@ -246,14 +266,14 @@ def add_bottle_from_path(
             f"(looked for {data / 'imgdb.sqlite'})"
         )
 
-    cfg_path = config_path if config_path is not None else local_config_path()
-    root, known = load_local_settings(cfg_path)
+    cfg_path = config_path if config_path is not None else master_config_path()
+    root, known = load_master_settings(cfg_path)
     entry = known_entry_for(path, root)
     resolved_known = {resolve_known_entry(k, root) for k in known}
     if path in resolved_known:
         return path
 
-    save_local_settings(root, list(known) + [entry], cfg_path)
+    save_master_settings(root, list(known) + [entry], cfg_path)
     return path
 
 
@@ -276,7 +296,7 @@ class Bottle:
         self.thumbs_dir = self.base / "thumbs"
         self.db_path = self.data_dir / "imgdb.sqlite"
         if not self.db_path.is_file():
-            cfg = local_config_path()
+            cfg = master_config_path()
             ini = self.base / "imgdb.ini"
             ini_note = ""
             if ini.is_file():
@@ -352,11 +372,11 @@ def _resolve(base: Path, value: str) -> Path:
 def library_root() -> Path:
     """Configured base directory that contains bottle folders.
 
-    From imgdb.local.ini ``[library] root=``. When unset, defaults to the
+    From imgdb.master.ini ``[library] root=``. When unset, defaults to the
     parent of this git tree (the classic ``…/imgdb/source`` → ``…/imgdb`` layout).
     Relative ``bottles.known`` names resolve against this path.
     """
-    root, _known = load_local_settings()
+    root, _known = load_master_settings()
     return root
 
 
@@ -365,18 +385,18 @@ def set_library_root(
     *,
     config_path: Path | None = None,
 ) -> Path:
-    """Set the library base path in imgdb.local.ini; keep the known list."""
+    """Set the library base path in imgdb.master.ini; keep the known list."""
     path = path.expanduser().resolve()
     if not path.is_dir():
         raise NotADirectoryError(path)
-    cfg_path = config_path if config_path is not None else local_config_path()
-    _old_root, known = load_local_settings(cfg_path)
-    save_local_settings(path, known, cfg_path)
+    cfg_path = config_path if config_path is not None else master_config_path()
+    _old_root, known = load_master_settings(cfg_path)
+    save_master_settings(path, known, cfg_path)
     return path
 
 
 def discover_bottles(root: Path | None = None) -> list[Path]:
-    lib_root, known = load_local_settings()
+    lib_root, known = load_master_settings()
     root = (root if root is not None else lib_root).resolve()
     found: list[Path] = []
     seen: set[Path] = set()

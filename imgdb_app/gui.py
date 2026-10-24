@@ -94,7 +94,7 @@ class BottleDialog(QDialog):
         root_row.addWidget(self.root_label, 1)
         change_root = QPushButton("Library root…")
         change_root.setToolTip(
-            "Base directory for relative bottle names (saved in imgdb.local.ini)"
+            "Base directory for relative bottle names (saved in imgdb.master.ini)"
         )
         change_root.clicked.connect(self._change_root)
         root_row.addWidget(change_root)
@@ -108,7 +108,7 @@ class BottleDialog(QDialog):
         browse.setToolTip("Open a bottle directory once without registering it")
         browse.clicked.connect(self._browse)
         add_path = QPushButton("Add from path…")
-        add_path.setToolTip("Register an existing bottle in imgdb.local.ini")
+        add_path.setToolTip("Register an existing bottle in imgdb.master.ini")
         add_path.clicked.connect(self._add_from_path)
         new_btn = QPushButton("New…")
         new_btn.clicked.connect(self._new_bottle)
@@ -201,7 +201,7 @@ class LibraryRootDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(
             QLabel(
-                "Bottle names in imgdb.local.ini are relative to this directory.\n"
+                "Bottle names in imgdb.master.ini are relative to this directory.\n"
                 "Absolute paths in the known list are unchanged."
             )
         )
