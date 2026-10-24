@@ -53,6 +53,7 @@ from .bottle import (
     discover_bottles,
     is_bottle,
     library_root,
+    repair_bottles_under,
     set_library_root,
 )
 from .files import (
@@ -1121,6 +1122,9 @@ class Main(QMainWindow):
         file_menu.addAction("Change Bottle…", self.switch_bottle)
         file_menu.addAction("New Bottle…", self._new_bottle)
         file_menu.addAction("Add Bottle from Path…", self._add_bottle_from_path)
+        file_menu.addAction(
+            "Repair Bottle Paths…", self._repair_bottle_paths
+        )
         file_menu.addAction("Exit", self.close)
         window_menu = self.menuBar().addMenu("&Window")
         window_menu.addAction("Image View", self._show_image_view)
@@ -1242,6 +1246,23 @@ class Main(QMainWindow):
     def _library_root(self):
         dlg = LibraryRootDialog(self)
         dlg.exec_()
+
+    def _repair_bottle_paths(self):
+        fixed = repair_bottles_under()
+        if not fixed:
+            QMessageBox.information(
+                self,
+                "imgdb",
+                "No stale absolute data=/images= paths found under "
+                f"{library_root()}.",
+            )
+            return
+        names = ", ".join(p.name for p in fixed)
+        QMessageBox.information(
+            self,
+            "imgdb",
+            f"Rewrote imgdb.ini to relative data=/images= for: {names}",
+        )
 
     def _new_bottle(self):
         dlg = NewBottleDialog(template=self.bottle, parent=self)

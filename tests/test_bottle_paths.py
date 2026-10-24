@@ -80,3 +80,20 @@ def test_add_bottle_from_path_repairs_stale_ini(tmp_path: Path):
     added = add_bottle_from_path(bottle_dir, config_path=cfg)
     assert added == bottle_dir.resolve()
     assert "data=data" in (bottle_dir / "imgdb.ini").read_text(encoding="utf-8")
+
+
+def test_open_bottle_rewrites_stale_ini(tmp_path: Path):
+    old = tmp_path / "imgdb" / "2d"
+    new = tmp_path / "imgdb-data" / "2d"
+    (new / "data").mkdir(parents=True)
+    (new / "images").mkdir()
+    _seed_sqlite(new / "data" / "imgdb.sqlite")
+    (new / "imgdb.ini").write_text(
+        f"data={old / 'data'}\nimages={old / 'images'}\n",
+        encoding="utf-8",
+    )
+    bottle = Bottle(new)
+    bottle.close()
+    text = (new / "imgdb.ini").read_text(encoding="utf-8")
+    assert "data=data" in text
+    assert str(old) not in text

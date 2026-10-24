@@ -23,7 +23,7 @@ Python `imgdb` lives here.
 | New bottle (empty catalog under library root; optional copy categories) | Yes (picker / File / transfer; tests) |
 | Add bottle from path (register in gitignored imgdb.local.ini) | Yes (picker / File / transfer; tests) |
 | Library root config (base path for relative bottle names) | Yes (`[library] root=` / File → Library Root…; tests) |
-| Stale imgdb.ini data=/images= after moving bottles | Falls back to `{base}/data` + repair on add-from-path |
+| Stale imgdb.ini data=/images= after moving bottles | Falls back to `{base}/data`; rewrites on open / add-from-path / File → Repair Bottle Paths… |
 | User login / Change User / Admin only if `is_admin='Y'` | Yes (plaintext password, same as Lazarus) |
 | User Settings / ratings visibility filter | Yes (semicolon rating ids; blank means all; stored 0 counts as unrated) |
 | Admin: Backup sqlite | Yes (`{base}/backup/imgdb.sqlite`) |

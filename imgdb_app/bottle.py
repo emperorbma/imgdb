@@ -216,6 +216,18 @@ def repair_bottle_ini(base: Path) -> bool:
     return True
 
 
+def repair_bottles_under(
+    root: Path | None = None,
+) -> list[Path]:
+    """Rewrite stale inis for every bottle under the library root. Returns paths fixed."""
+    root = (root if root is not None else library_root()).resolve()
+    fixed: list[Path] = []
+    for path in discover_bottles(root):
+        if repair_bottle_ini(path):
+            fixed.append(path)
+    return fixed
+
+
 def add_bottle_from_path(
     path: Path,
     *,
@@ -258,7 +270,7 @@ def is_bottle(base: Path) -> bool:
 class Bottle:
     def __init__(self, base: Path):
         self.base = base.resolve()
-        data, images, _fb = resolve_bottle_dirs(self.base)
+        data, images, used_fallback = resolve_bottle_dirs(self.base)
         self.data_dir = data
         self.images_dir = images
         self.thumbs_dir = self.base / "thumbs"
@@ -276,6 +288,10 @@ class Bottle:
                 f"config {cfg}{' (missing)' if not cfg.is_file() else ''}"
                 f"{ini_note})"
             )
+        # Persist relative data=/images= after a library move so later tools
+        # do not keep following dead absolute paths.
+        if used_fallback:
+            write_bottle_ini(self.base, self.data_dir, self.images_dir)
         self.conn = sqlite3.connect(str(self.db_path))
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA busy_timeout = 5000")
