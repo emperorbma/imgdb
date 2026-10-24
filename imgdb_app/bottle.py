@@ -25,10 +25,11 @@ def local_config_path() -> Path:
 
 
 def load_local_settings(path: Path | None = None) -> tuple[Path, tuple[str, ...]]:
-    """Library root and prefer-listed bottle names from imgdb.local.ini.
+    """Library root and prefer-listed bottle entries from imgdb.local.ini.
 
     Missing file → parent of the repo and DEFAULT_KNOWN_BOTTLES.
     Empty bottles.known → prefer-list is empty (scan-only).
+    Entries are either names under the library root or absolute paths.
     """
     cfg_path = path if path is not None else local_config_path()
     root = repo_root().parent
@@ -49,6 +50,75 @@ def load_local_settings(path: Path | None = None) -> tuple[Path, tuple[str, ...]
         else:
             known = ()
     return root.resolve(), known
+
+
+def save_local_settings(
+    root: Path,
+    known: tuple[str, ...] | list[str],
+    path: Path | None = None,
+) -> Path:
+    """Write imgdb.local.ini (gitignored) with library root and known list."""
+    cfg_path = path if path is not None else local_config_path()
+    cp = ConfigParser(interpolation=None)
+    if cfg_path.is_file():
+        cp.read(cfg_path, encoding="utf-8")
+    if not cp.has_section("library"):
+        cp.add_section("library")
+    if not cp.has_section("bottles"):
+        cp.add_section("bottles")
+    cp.set("library", "root", str(Path(root).expanduser().resolve()))
+    cp.set("bottles", "known", ", ".join(str(k) for k in known))
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    with cfg_path.open("w", encoding="utf-8") as fh:
+        fh.write(
+            "# Local imgdb settings (gitignored). See imgdb.local.example.ini.\n\n"
+        )
+        cp.write(fh)
+    return cfg_path
+
+
+def resolve_known_entry(entry: str, root: Path) -> Path:
+    """Resolve a known-list entry to a directory path."""
+    p = Path(entry).expanduser()
+    if p.is_absolute():
+        return p.resolve()
+    return (Path(root) / entry).resolve()
+
+
+def known_entry_for(path: Path, root: Path | None = None) -> str:
+    """Prefer a single name under library root; otherwise an absolute path."""
+    path = path.resolve()
+    lib = (root if root is not None else library_root()).resolve()
+    try:
+        rel = path.relative_to(lib)
+    except ValueError:
+        return str(path)
+    if len(rel.parts) == 1:
+        return rel.parts[0]
+    return str(path)
+
+
+def add_bottle_from_path(
+    path: Path,
+    *,
+    config_path: Path | None = None,
+) -> Path:
+    """Register an existing bottle directory in imgdb.local.ini and return it."""
+    path = path.expanduser().resolve()
+    if not path.is_dir():
+        raise NotADirectoryError(path)
+    if not is_bottle(path):
+        raise ValueError(f"not a bottle (need imgdb.ini + sqlite): {path}")
+
+    cfg_path = config_path if config_path is not None else local_config_path()
+    root, known = load_local_settings(cfg_path)
+    entry = known_entry_for(path, root)
+    resolved_known = {resolve_known_entry(k, root) for k in known}
+    if path in resolved_known:
+        return path
+
+    save_local_settings(root, list(known) + [entry], cfg_path)
+    return path
 
 
 def sqlite_path_for(base: Path) -> Path:
@@ -149,8 +219,8 @@ def discover_bottles(root: Path | None = None) -> list[Path]:
     root = (root if root is not None else lib_root).resolve()
     found: list[Path] = []
     seen: set[Path] = set()
-    for name in known:
-        p = (root / name).resolve()
+    for entry in known:
+        p = resolve_known_entry(entry, root)
         if (p / "imgdb.ini").is_file() or (p / "data" / "imgdb.sqlite").is_file():
             found.append(p)
             seen.add(p)

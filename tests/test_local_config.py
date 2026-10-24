@@ -1,9 +1,15 @@
 from pathlib import Path
 
+import pytest
+
 from imgdb_app.bottle import (
     DEFAULT_KNOWN_BOTTLES,
+    add_bottle_from_path,
+    create_bottle,
     discover_bottles,
+    known_entry_for,
     load_local_settings,
+    resolve_known_entry,
 )
 
 
@@ -50,3 +56,56 @@ def test_discover_scans_siblings_under_root(tmp_path: Path):
     (data / "imgdb.sqlite").write_bytes(b"")
     names = {p.name for p in discover_bottles(root=lib)}
     assert "extra" in names
+
+
+def test_add_bottle_from_path_registers_relative_name(tmp_path: Path):
+    lib = tmp_path / "lib"
+    cfg = tmp_path / "imgdb.local.ini"
+    cfg.write_text(
+        f"[library]\nroot = {lib}\n[bottles]\nknown =\n", encoding="utf-8"
+    )
+    bottle = create_bottle("archive", root=lib)
+    bottle.close()
+    added = add_bottle_from_path(lib / "archive", config_path=cfg)
+    assert added == (lib / "archive").resolve()
+    root, known = load_local_settings(cfg)
+    assert root == lib.resolve()
+    assert known == ("archive",)
+    assert known_entry_for(added, root) == "archive"
+
+
+def test_add_bottle_from_path_registers_absolute_outside_root(tmp_path: Path):
+    lib = tmp_path / "lib"
+    other = tmp_path / "elsewhere"
+    cfg = tmp_path / "imgdb.local.ini"
+    cfg.write_text(
+        f"[library]\nroot = {lib}\n[bottles]\nknown =\n", encoding="utf-8"
+    )
+    lib.mkdir()
+    bottle = create_bottle("ext", root=other)
+    bottle.close()
+    added = add_bottle_from_path(other / "ext", config_path=cfg)
+    _root, known = load_local_settings(cfg)
+    assert known == (str(added),)
+    assert resolve_known_entry(known[0], lib) == added
+
+
+def test_add_bottle_from_path_idempotent(tmp_path: Path):
+    lib = tmp_path / "lib"
+    cfg = tmp_path / "imgdb.local.ini"
+    cfg.write_text(
+        f"[library]\nroot = {lib}\n[bottles]\nknown =\n", encoding="utf-8"
+    )
+    create_bottle("once", root=lib).close()
+    add_bottle_from_path(lib / "once", config_path=cfg)
+    add_bottle_from_path(lib / "once", config_path=cfg)
+    _root, known = load_local_settings(cfg)
+    assert known == ("once",)
+
+
+def test_add_bottle_from_path_rejects_non_bottle(tmp_path: Path):
+    cfg = tmp_path / "imgdb.local.ini"
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    with pytest.raises(ValueError):
+        add_bottle_from_path(empty, config_path=cfg)
