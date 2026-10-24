@@ -209,9 +209,29 @@ def _resolve(base: Path, value: str) -> Path:
 
 
 def library_root() -> Path:
-    """Directory that contains bottles next to this git tree (`source/..`)."""
+    """Configured base directory that contains bottle folders.
+
+    From imgdb.local.ini ``[library] root=``. When unset, defaults to the
+    parent of this git tree (the classic ``…/imgdb/source`` → ``…/imgdb`` layout).
+    Relative ``bottles.known`` names resolve against this path.
+    """
     root, _known = load_local_settings()
     return root
+
+
+def set_library_root(
+    path: Path,
+    *,
+    config_path: Path | None = None,
+) -> Path:
+    """Set the library base path in imgdb.local.ini; keep the known list."""
+    path = path.expanduser().resolve()
+    if not path.is_dir():
+        raise NotADirectoryError(path)
+    cfg_path = config_path if config_path is not None else local_config_path()
+    _old_root, known = load_local_settings(cfg_path)
+    save_local_settings(path, known, cfg_path)
+    return path
 
 
 def discover_bottles(root: Path | None = None) -> list[Path]:

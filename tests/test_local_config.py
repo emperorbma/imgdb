@@ -10,6 +10,7 @@ from imgdb_app.bottle import (
     known_entry_for,
     load_local_settings,
     resolve_known_entry,
+    set_library_root,
 )
 
 
@@ -109,3 +110,26 @@ def test_add_bottle_from_path_rejects_non_bottle(tmp_path: Path):
     empty.mkdir()
     with pytest.raises(ValueError):
         add_bottle_from_path(empty, config_path=cfg)
+
+
+def test_set_library_root_writes_config_and_preserves_known(tmp_path: Path):
+    cfg = tmp_path / "imgdb.local.ini"
+    old_lib = tmp_path / "old"
+    new_lib = tmp_path / "new"
+    old_lib.mkdir()
+    new_lib.mkdir()
+    cfg.write_text(
+        f"[library]\nroot = {old_lib}\n[bottles]\nknown = 2d, 3d\n",
+        encoding="utf-8",
+    )
+    got = set_library_root(new_lib, config_path=cfg)
+    assert got == new_lib.resolve()
+    root, known = load_local_settings(cfg)
+    assert root == new_lib.resolve()
+    assert known == ("2d", "3d")
+
+
+def test_set_library_root_rejects_missing_dir(tmp_path: Path):
+    cfg = tmp_path / "imgdb.local.ini"
+    with pytest.raises(NotADirectoryError):
+        set_library_root(tmp_path / "nope", config_path=cfg)
