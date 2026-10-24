@@ -56,6 +56,7 @@ from .files import (
     replace_image,
     set_image_rating,
 )
+from .transfer import MissingTags, plan_transfer, transfer_image
 from .query import list_tables, run_sql
 from .nav import (
     PAGE_SIZE,
@@ -199,6 +200,7 @@ class Viewer(QWidget):
             ("Add File", self._add_file),
             ("Replace File", self._replace_file),
             ("Save File", self._export_file),
+            ("Transfer…", self._transfer_file),
             ("Open File", self._open_file),
         ):
             b = QPushButton(caption)
@@ -658,6 +660,165 @@ class Viewer(QWidget):
             QMessageBox.warning(self, "imgdb", str(exc))
             return
         QMessageBox.information(self, "imgdb", f"Wrote {written}")
+
+    def _transfer_file(self):
+        if self.rec is None:
+            return
+        dlg = TransferDialog(self.bottle, self.rec["image_id"], self)
+        if dlg.exec_() != QDialog.Accepted or dlg.result is None:
+            return
+        result = dlg.result
+        msg = f"Transferred as image #{result.dest_image_id} in {dlg.dest_bottle.base.name}."
+        if result.created_tags:
+            msg += "\nCreated tags: " + ", ".join(result.created_tags)
+        if result.deleted_source:
+            msg += "\nRemoved from this bottle."
+            nxt = next_image_id(
+                self.bottle, self.rec["image_id"], self.show_ratings
+            )
+            if nxt is None:
+                nxt = prev_image_id(
+                    self.bottle, self.rec["image_id"], self.show_ratings
+                )
+            if nxt is not None:
+                self._show_visible(get_image(self.bottle, nxt))
+            else:
+                self._show_rec(None)
+        QMessageBox.information(self, "imgdb", msg)
+        if self.on_changed:
+            self.on_changed()
+
+
+class TransferDialog(QDialog):
+    """Pick a destination bottle; copy or move with tag checks."""
+
+    def __init__(self, source: Bottle, image_id: int, parent=None):
+        super().__init__(parent)
+        self.source = source
+        self.image_id = image_id
+        self.dest_bottle: Bottle | None = None
+        self.result = None
+        self.setWindowTitle("Transfer to bottle")
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(f"Image #{image_id} → choose destination"))
+        self.combo = QComboBox()
+        self._dests: list[Bottle] = []
+        src_base = source.base.resolve()
+        for path in discover_bottles():
+            if path.resolve() == src_base:
+                continue
+            try:
+                b = Bottle(path)
+            except Exception:
+                continue
+            self._dests.append(b)
+            self.combo.addItem(path.name, path)
+        layout.addWidget(self.combo)
+        self.delete_box = QCheckBox("Delete from current bottle after transfer")
+        layout.addWidget(self.delete_box)
+        self.generate_box = QCheckBox("Create missing tags on destination")
+        self.generate_box.setChecked(False)
+        layout.addWidget(self.generate_box)
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self._ok)
+        buttons.rejected.connect(self.reject)
+        self.ok_btn = buttons.button(QDialogButtonBox.Ok)
+        layout.addWidget(buttons)
+        self.combo.currentIndexChanged.connect(self._refresh_plan)
+        self.generate_box.toggled.connect(self._refresh_plan)
+        if not self._dests:
+            self.status.setText("No other bottles found.")
+            self.ok_btn.setEnabled(False)
+        else:
+            self._refresh_plan()
+
+    def _current_dest(self) -> Bottle | None:
+        idx = self.combo.currentIndex()
+        if idx < 0 or idx >= len(self._dests):
+            return None
+        return self._dests[idx]
+
+    def _refresh_plan(self) -> None:
+        dest = self._current_dest()
+        if dest is None:
+            self.status.setText("No destination selected.")
+            self.ok_btn.setEnabled(False)
+            return
+        try:
+            plan = plan_transfer(self.source, dest, self.image_id)
+        except Exception as exc:
+            self.status.setText(str(exc))
+            self.ok_btn.setEnabled(False)
+            return
+        lines = [f"Tags on image: {', '.join(plan.tag_names) or '(none)'}"]
+        if plan.dest_duplicate_id is not None:
+            lines.append(
+                f"Hash already exists on destination as image #{plan.dest_duplicate_id}."
+            )
+            self.status.setText("\n".join(lines))
+            self.ok_btn.setEnabled(False)
+            return
+        if plan.missing:
+            lines.append("Missing on destination: " + ", ".join(plan.missing))
+            if self.generate_box.isChecked():
+                lines.append("Those tags will be created.")
+                self.ok_btn.setEnabled(True)
+            else:
+                lines.append("Enable “Create missing tags” or add them on the destination first.")
+                self.ok_btn.setEnabled(False)
+        else:
+            lines.append("All tags resolve on the destination.")
+            self.ok_btn.setEnabled(True)
+        self.status.setText("\n".join(lines))
+
+    def _close_dests(self) -> None:
+        for b in self._dests:
+            try:
+                b.close()
+            except Exception:
+                pass
+        self._dests.clear()
+
+    def _ok(self) -> None:
+        dest = self._current_dest()
+        if dest is None:
+            return
+        parent = self.parent()
+        user_id = getattr(parent, "user_id", 2) if parent is not None else 2
+        try:
+            self.result = transfer_image(
+                self.source,
+                dest,
+                self.image_id,
+                delete_source=self.delete_box.isChecked(),
+                generate_tags=self.generate_box.isChecked(),
+                user_id=user_id,
+            )
+        except MissingTags as exc:
+            QMessageBox.warning(self, "imgdb", str(exc))
+            self._refresh_plan()
+            return
+        except DuplicateHash as dup:
+            QMessageBox.warning(
+                self,
+                "imgdb",
+                f"Hash already exists as image #{dup.image_id} on the destination.",
+            )
+            self._refresh_plan()
+            return
+        except Exception as exc:
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        self.dest_bottle = dest
+        self._close_dests()
+        self.accept()
+
+    def reject(self) -> None:
+        self._close_dests()
+        super().reject()
 
 
 class AliasesDialog(QDialog):

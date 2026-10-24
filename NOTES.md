@@ -19,6 +19,7 @@ Python `imgdb` lives here.
 | Add File (MD5, copy into `XX/<md5>`, dedup) | Yes (viewer + main; tests) |
 | Replace File | Yes (viewer; tests) |
 | Save File (export copy out) | Yes (viewer; tests) |
+| Transfer to another bottle (copy/move; tag check; optional create tags) | Yes (viewer; tests) |
 | User login / Change User / Admin only if `is_admin='Y'` | Yes (plaintext password, same as Lazarus) |
 | User Settings / ratings visibility filter | Yes (semicolon rating ids; blank means all; stored 0 counts as unrated) |
 | Admin: Backup sqlite | Yes (`{base}/backup/imgdb.sqlite`) |
@@ -28,4 +29,4 @@ Python `imgdb` lives here.
 | Scan `images/` for files not in sqlite (`AddMissingFilesFromDBDirs`) | **Commented out in Pascal too** |
 | Pools / `tag_implications` | Schema only, never a UI |
 
-Daily path that still matters: **add/replace/export**, **next/prev in search and by id**, **aliases editor**, **backup**. Login is weaker on a private single-seat box. Query util is nice-to-have.
+Daily path that still matters: **add/replace/export/transfer**, **next/prev in search and by id**, **aliases editor**, **backup**. Login is weaker on a private single-seat box. Query util is nice-to-have.
