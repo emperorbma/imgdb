@@ -159,6 +159,63 @@ def known_entry_for(path: Path, root: Path | None = None) -> str:
     return str(path)
 
 
+def resolve_bottle_dirs(base: Path) -> tuple[Path, Path, bool]:
+    """Return ``(data_dir, images_dir, used_local_fallback)``.
+
+    Honors ``imgdb.ini`` ``data=`` / ``images=`` when they point at a live
+    catalog. After a library move, those paths are often still absolute under
+    the old tree; if the ini target has no sqlite but ``{base}/data/imgdb.sqlite``
+    exists, fall back to the directories under ``base``.
+    """
+    base = base.resolve()
+    local_data = base / "data"
+    local_images = base / "images"
+    local_sqlite = local_data / "imgdb.sqlite"
+    ini = base / "imgdb.ini"
+    if not ini.is_file():
+        return local_data, local_images, False
+
+    data_s, images_s = _read_ini(ini)
+    data = _resolve(base, data_s)
+    images = _resolve(base, images_s)
+    used_fallback = False
+    if not (data / "imgdb.sqlite").is_file() and local_sqlite.is_file():
+        data = local_data
+        used_fallback = True
+    if used_fallback and local_images.is_dir():
+        # Data moved locally — keep images with it even if the old images= path still exists.
+        images = local_images
+    elif not images.is_dir() and local_images.is_dir():
+        images = local_images
+        used_fallback = True
+    return data, images, used_fallback
+
+
+def write_bottle_ini(base: Path, data: Path, images: Path) -> None:
+    """Write imgdb.ini; use paths relative to base when possible."""
+
+    def _fmt(p: Path) -> str:
+        try:
+            rel = p.resolve().relative_to(base.resolve())
+            return rel.as_posix()
+        except ValueError:
+            return str(p.resolve())
+
+    (base / "imgdb.ini").write_text(
+        f"data={_fmt(data)}\nimages={_fmt(images)}\n",
+        encoding="utf-8",
+    )
+
+
+def repair_bottle_ini(base: Path) -> bool:
+    """Rewrite stale absolute data=/images= to local dirs. True if rewritten."""
+    data, images, used_fallback = resolve_bottle_dirs(base)
+    if not used_fallback or not (data / "imgdb.sqlite").is_file():
+        return False
+    write_bottle_ini(base, data, images)
+    return True
+
+
 def add_bottle_from_path(
     path: Path,
     *,
@@ -168,8 +225,14 @@ def add_bottle_from_path(
     path = path.expanduser().resolve()
     if not path.is_dir():
         raise NotADirectoryError(path)
+    # Reorganized trees often keep absolute data= from the old location.
+    repair_bottle_ini(path)
     if not is_bottle(path):
-        raise ValueError(f"not a bottle (need imgdb.ini + sqlite): {path}")
+        data, _images, _fb = resolve_bottle_dirs(path)
+        raise ValueError(
+            f"not a bottle (need imgdb.ini + sqlite): {path} "
+            f"(looked for {data / 'imgdb.sqlite'})"
+        )
 
     cfg_path = config_path if config_path is not None else local_config_path()
     root, known = load_local_settings(cfg_path)
@@ -184,12 +247,7 @@ def add_bottle_from_path(
 
 def sqlite_path_for(base: Path) -> Path:
     """Where imgdb.sqlite would be if `base` were a bottle (ini or data/)."""
-    base = base.resolve()
-    ini = base / "imgdb.ini"
-    data = base / "data"
-    if ini.is_file():
-        data_s, _images_s = _read_ini(ini)
-        data = _resolve(base, data_s)
+    data, _images, _fb = resolve_bottle_dirs(base)
     return data / "imgdb.sqlite"
 
 
@@ -200,22 +258,23 @@ def is_bottle(base: Path) -> bool:
 class Bottle:
     def __init__(self, base: Path):
         self.base = base.resolve()
-        ini = self.base / "imgdb.ini"
-        data, images = self.base / "data", self.base / "images"
-        if ini.is_file():
-            data_s, images_s = _read_ini(ini)
-            data = _resolve(self.base, data_s)
-            images = _resolve(self.base, images_s)
+        data, images, _fb = resolve_bottle_dirs(self.base)
         self.data_dir = data
         self.images_dir = images
         self.thumbs_dir = self.base / "thumbs"
         self.db_path = self.data_dir / "imgdb.sqlite"
         if not self.db_path.is_file():
             cfg = local_config_path()
+            ini = self.base / "imgdb.ini"
+            ini_note = ""
+            if ini.is_file():
+                data_s, images_s = _read_ini(ini)
+                ini_note = f"; imgdb.ini data={data_s!r} images={images_s!r}"
             raise FileNotFoundError(
                 f"no sqlite at {self.db_path} "
                 f"(bottle base {self.base}; library root {library_root()}; "
-                f"config {cfg}{' (missing)' if not cfg.is_file() else ''})"
+                f"config {cfg}{' (missing)' if not cfg.is_file() else ''}"
+                f"{ini_note})"
             )
         self.conn = sqlite3.connect(str(self.db_path))
         self.conn.row_factory = sqlite3.Row
