@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from imgdb_app import bottle as bottle_mod
 from imgdb_app.bottle import (
     DEFAULT_KNOWN_BOTTLES,
     add_bottle_from_path,
@@ -9,6 +10,7 @@ from imgdb_app.bottle import (
     discover_bottles,
     known_entry_for,
     load_local_settings,
+    local_config_path,
     resolve_known_entry,
     set_library_root,
 )
@@ -133,3 +135,50 @@ def test_set_library_root_rejects_missing_dir(tmp_path: Path):
     cfg = tmp_path / "imgdb.local.ini"
     with pytest.raises(NotADirectoryError):
         set_library_root(tmp_path / "nope", config_path=cfg)
+
+
+def test_library_root_env_overrides_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    cfg = tmp_path / "imgdb.local.ini"
+    coded = tmp_path / "imgdb-data"
+    coded.mkdir()
+    other = tmp_path / "wrong"
+    other.mkdir()
+    cfg.write_text(
+        f"[library]\nroot = {other}\n[bottles]\nknown =\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("IMGDB_LIBRARY_ROOT", str(coded))
+    root, known = load_local_settings(cfg)
+    assert root == coded.resolve()
+    assert known == ()
+
+
+def test_local_config_path_prefers_parent_of_repo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    repo = tmp_path / "source"
+    parent = tmp_path
+    repo.mkdir()
+    cfg = parent / "imgdb.local.ini"
+    data_root = tmp_path / "imgdb-data"
+    data_root.mkdir()
+    cfg.write_text(
+        f"[library]\nroot = {data_root}\n[bottles]\nknown = 2d\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(bottle_mod, "repo_root", lambda: repo)
+    monkeypatch.delenv("IMGDB_LOCAL_CONFIG", raising=False)
+    monkeypatch.delenv("IMGDB_LIBRARY_ROOT", raising=False)
+    assert local_config_path() == cfg.resolve()
+    root, known = load_local_settings()
+    assert root == data_root.resolve()
+    assert known == ("2d",)
+
+
+def test_discover_skips_ini_without_sqlite(tmp_path: Path):
+    lib = tmp_path / "lib"
+    stale = lib / "2d"
+    stale.mkdir(parents=True)
+    (stale / "imgdb.ini").write_text("data=data\nimages=images\n", encoding="utf-8")
+    # No sqlite — must not appear as a bottle.
+    assert discover_bottles(root=lib) == []
