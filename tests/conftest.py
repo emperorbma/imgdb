@@ -9,11 +9,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import pytest
 from PIL import Image
 
-from imgdb_app.bottle import Bottle
+from imgdb_app.bottle import Bottle, schema_sql
 from imgdb_app.files import add_image, file_md5
 
 ROOT = Path(__file__).resolve().parent
-SCHEMA = (ROOT / "schema.sql").read_text(encoding="utf-8")
+SCHEMA = schema_sql()
 LIVE_2D = Path("/home/emperorbma/imgdb/2d")
 
 

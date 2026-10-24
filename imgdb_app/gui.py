@@ -46,7 +46,13 @@ from .auth import (
     rating_allowed,
     save_show_ratings,
 )
-from .bottle import Bottle, discover_bottles, is_bottle, library_root
+from .bottle import (
+    Bottle,
+    create_bottle,
+    discover_bottles,
+    is_bottle,
+    library_root,
+)
 from .files import (
     DuplicateHash,
     add_image,
@@ -83,26 +89,33 @@ class BottleDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("Sign on: pick a library (imgdb.ini + sqlite)."))
         self.list = QListWidget()
+        self._reload_list()
+        self.list.itemDoubleClicked.connect(self._accept)
+        layout.addWidget(self.list)
+        row = QHBoxLayout()
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(self._browse)
+        new_btn = QPushButton("New…")
+        new_btn.clicked.connect(self._new_bottle)
+        ok = QPushButton("Open")
+        ok.clicked.connect(self._accept)
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        row.addWidget(browse)
+        row.addWidget(new_btn)
+        row.addStretch(1)
+        row.addWidget(ok)
+        row.addWidget(cancel)
+        layout.addLayout(row)
+
+    def _reload_list(self) -> None:
+        self.list.clear()
         for p in discover_bottles(IMGDB_ROOT):
             item = QListWidgetItem(p.name)
             item.setData(Qt.UserRole, str(p))
             self.list.addItem(item)
         if self.list.count():
             self.list.setCurrentRow(0)
-        self.list.itemDoubleClicked.connect(self._accept)
-        layout.addWidget(self.list)
-        row = QHBoxLayout()
-        browse = QPushButton("Browse…")
-        browse.clicked.connect(self._browse)
-        ok = QPushButton("Open")
-        ok.clicked.connect(self._accept)
-        cancel = QPushButton("Cancel")
-        cancel.clicked.connect(self.reject)
-        row.addWidget(browse)
-        row.addStretch(1)
-        row.addWidget(ok)
-        row.addWidget(cancel)
-        layout.addLayout(row)
 
     def _browse(self):
         d = QFileDialog.getExistingDirectory(self, "Bottle directory", str(IMGDB_ROOT))
@@ -110,11 +123,59 @@ class BottleDialog(QDialog):
             self.chosen = Path(d)
             self.accept()
 
+    def _new_bottle(self):
+        dlg = NewBottleDialog(template=None, parent=self)
+        if dlg.exec_() != QDialog.Accepted or dlg.created is None:
+            return
+        self.chosen = dlg.created.base
+        dlg.created.close()
+        self.accept()
+
     def _accept(self):
         item = self.list.currentItem()
         if item:
             self.chosen = Path(item.data(Qt.UserRole))
             self.accept()
+
+
+class NewBottleDialog(QDialog):
+    """Create an empty bottle under the library root."""
+
+    def __init__(self, template: Bottle | None = None, parent=None):
+        super().__init__(parent)
+        self.template = template
+        self.created: Bottle | None = None
+        self.setWindowTitle("New bottle")
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(f"Library root: {library_root()}"))
+        self.name_edit = QLineEdit()
+        self.name_edit.setPlaceholderText("directory name")
+        layout.addWidget(self.name_edit)
+        self.copy_cats = QCheckBox("Copy tag categories and ratings from current bottle")
+        if template is None:
+            self.copy_cats.setEnabled(False)
+            self.copy_cats.setChecked(False)
+        else:
+            self.copy_cats.setChecked(True)
+            self.copy_cats.setText(
+                f"Copy tag categories and ratings from {template.base.name}"
+            )
+        layout.addWidget(self.copy_cats)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self._ok)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.name_edit.setFocus()
+
+    def _ok(self) -> None:
+        name = self.name_edit.text().strip()
+        template = self.template if self.copy_cats.isChecked() else None
+        try:
+            self.created = create_bottle(name, template=template)
+        except Exception as exc:
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        self.accept()
 
 
 class LoginDialog(QDialog):
@@ -701,19 +762,15 @@ class TransferDialog(QDialog):
         self.setWindowTitle("Transfer to bottle")
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel(f"Image #{image_id} → choose destination"))
+        dest_row = QHBoxLayout()
         self.combo = QComboBox()
         self._dests: list[Bottle] = []
-        src_base = source.base.resolve()
-        for path in discover_bottles():
-            if path.resolve() == src_base:
-                continue
-            try:
-                b = Bottle(path)
-            except Exception:
-                continue
-            self._dests.append(b)
-            self.combo.addItem(path.name, path)
-        layout.addWidget(self.combo)
+        dest_row.addWidget(self.combo, 1)
+        new_btn = QPushButton("New…")
+        new_btn.clicked.connect(self._new_bottle)
+        dest_row.addWidget(new_btn)
+        layout.addLayout(dest_row)
+        self._reload_dests()
         self.delete_box = QCheckBox("Delete from current bottle after transfer")
         layout.addWidget(self.delete_box)
         self.generate_box = QCheckBox("Create missing tags on destination")
@@ -729,11 +786,52 @@ class TransferDialog(QDialog):
         layout.addWidget(buttons)
         self.combo.currentIndexChanged.connect(self._refresh_plan)
         self.generate_box.toggled.connect(self._refresh_plan)
-        if not self._dests:
-            self.status.setText("No other bottles found.")
-            self.ok_btn.setEnabled(False)
-        else:
-            self._refresh_plan()
+        self._refresh_plan()
+
+    def _reload_dests(self, select: Path | None = None) -> None:
+        keep_select = select.resolve() if select is not None else None
+        current_path = None
+        cur = self._current_dest()
+        if cur is not None and keep_select is None:
+            current_path = cur.base.resolve()
+        for b in self._dests:
+            try:
+                b.close()
+            except Exception:
+                pass
+        self._dests.clear()
+        self.combo.blockSignals(True)
+        self.combo.clear()
+        src_base = self.source.base.resolve()
+        select_index = -1
+        for path in discover_bottles():
+            if path.resolve() == src_base:
+                continue
+            try:
+                b = Bottle(path)
+            except Exception:
+                continue
+            self._dests.append(b)
+            self.combo.addItem(path.name, path)
+            target = keep_select or current_path
+            if target is not None and path.resolve() == target:
+                select_index = self.combo.count() - 1
+        if select_index >= 0:
+            self.combo.setCurrentIndex(select_index)
+        elif self.combo.count():
+            self.combo.setCurrentIndex(0)
+        self.combo.blockSignals(False)
+
+    def _new_bottle(self) -> None:
+        dlg = NewBottleDialog(template=self.source, parent=self)
+        if dlg.exec_() != QDialog.Accepted or dlg.created is None:
+            return
+        created_path = dlg.created.base
+        dlg.created.close()
+        # New empty bottles usually need generate_tags for the first transfer.
+        self.generate_box.setChecked(True)
+        self._reload_dests(select=created_path)
+        self._refresh_plan()
 
     def _current_dest(self) -> Bottle | None:
         idx = self.combo.currentIndex()
@@ -744,7 +842,7 @@ class TransferDialog(QDialog):
     def _refresh_plan(self) -> None:
         dest = self._current_dest()
         if dest is None:
-            self.status.setText("No destination selected.")
+            self.status.setText("No other bottles found. Use New… to create one.")
             self.ok_btn.setEnabled(False)
             return
         try:
@@ -888,6 +986,7 @@ class Main(QMainWindow):
         file_menu.addAction("Change User", self._change_user)
         file_menu.addAction("User Settings…", self._user_settings)
         file_menu.addAction("Change Bottle…", self.switch_bottle)
+        file_menu.addAction("New Bottle…", self._new_bottle)
         file_menu.addAction("Exit", self.close)
         window_menu = self.menuBar().addMenu("&Window")
         window_menu.addAction("Image View", self._show_image_view)
@@ -1004,6 +1103,26 @@ class Main(QMainWindow):
         except Exception as exc:
             QMessageBox.warning(self, "imgdb", str(exc))
             return
+        self._adopt_bottle(new)
+
+    def _new_bottle(self):
+        dlg = NewBottleDialog(template=self.bottle, parent=self)
+        if dlg.exec_() != QDialog.Accepted or dlg.created is None:
+            return
+        created = dlg.created
+        if (
+            QMessageBox.question(
+                self,
+                "imgdb",
+                f"Created {created.base.name}. Open it now?",
+            )
+            != QMessageBox.Yes
+        ):
+            created.close()
+            return
+        self._adopt_bottle(created)
+
+    def _adopt_bottle(self, new: Bottle) -> None:
         self.bottle.close()
         self.bottle = new
         self.viewer.bottle = new

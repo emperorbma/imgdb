@@ -37,12 +37,8 @@ def test_show_ratings_roundtrip(dummy_bottle):
         save_show_ratings,
     )
 
-    dummy_bottle.conn.executemany(
-        "INSERT INTO ratings (rating_id, orig_code, description) VALUES (?, ?, ?)",
-        [(1, "u", "unrated"), (4, "e", "explicit"), (5, None, "extreme")],
-    )
-    dummy_bottle.conn.commit()
-    assert [rid for rid, _label in list_ratings(dummy_bottle)] == [1, 4, 5]
+    # Empty-bottle schema seeds rating ids 1..5.
+    assert [rid for rid, _label in list_ratings(dummy_bottle)] == [1, 2, 3, 4, 5]
     assert parse_show_ratings("") is None
     assert parse_show_ratings(None) is None
     assert rating_allowed("", 0)

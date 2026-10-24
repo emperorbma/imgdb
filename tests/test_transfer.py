@@ -6,13 +6,12 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from imgdb_app.bottle import Bottle
+from imgdb_app.bottle import Bottle, schema_sql
 from imgdb_app.files import DuplicateHash, add_image, file_md5, get_image
 from imgdb_app.search import save_image_tags
 from imgdb_app.transfer import MissingTags, plan_transfer, transfer_image
 
-ROOT = Path(__file__).resolve().parent
-SCHEMA = (ROOT / "schema.sql").read_text(encoding="utf-8")
+SCHEMA = schema_sql()
 
 
 def _solid_png(path: Path, color: tuple[int, int, int], size: int = 8) -> Path:
