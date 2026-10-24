@@ -53,6 +53,7 @@ from .bottle import (
     discover_bottles,
     is_bottle,
     library_root,
+    set_library_root,
 )
 from .files import (
     DuplicateHash,
@@ -78,17 +79,25 @@ from .nav import (
 from .search import save_image_tags, search_images, tags_for_image
 from .thumbs import VIDEO, ensure_thumb
 
-IMGDB_ROOT = library_root()
-
-
 class BottleDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("imgdb — choose bottle")
-        self.resize(420, 280)
+        self.resize(480, 320)
         self.chosen: Path | None = None
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("Sign on: pick a library (imgdb.ini + sqlite)."))
+        root_row = QHBoxLayout()
+        self.root_label = QLabel()
+        self.root_label.setWordWrap(True)
+        root_row.addWidget(self.root_label, 1)
+        change_root = QPushButton("Library root…")
+        change_root.setToolTip(
+            "Base directory for relative bottle names (saved in imgdb.local.ini)"
+        )
+        change_root.clicked.connect(self._change_root)
+        root_row.addWidget(change_root)
+        layout.addLayout(root_row)
         self.list = QListWidget()
         self._reload_list()
         self.list.itemDoubleClicked.connect(self._accept)
@@ -115,9 +124,10 @@ class BottleDialog(QDialog):
         layout.addLayout(row)
 
     def _reload_list(self, select: Path | None = None) -> None:
+        root = library_root()
+        self.root_label.setText(f"Library root: {root}")
         self.list.clear()
         select_row = 0
-        root = library_root()
         for i, p in enumerate(discover_bottles(root)):
             item = QListWidgetItem(_bottle_label(p, root))
             item.setData(Qt.UserRole, str(p))
@@ -127,6 +137,12 @@ class BottleDialog(QDialog):
                 select_row = i
         if self.list.count():
             self.list.setCurrentRow(select_row)
+
+    def _change_root(self) -> None:
+        dlg = LibraryRootDialog(self)
+        if dlg.exec_() != QDialog.Accepted:
+            return
+        self._reload_list()
 
     def _browse(self):
         d = QFileDialog.getExistingDirectory(
@@ -175,6 +191,51 @@ def _bottle_label(path: Path, root: Path | None = None) -> str:
     return rel.as_posix() if len(rel.parts) > 1 else path.name
 
 
+class LibraryRootDialog(QDialog):
+    """Set the configured base path for relative bottle names."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Library root")
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            QLabel(
+                "Bottle names in imgdb.local.ini are relative to this directory.\n"
+                "Absolute paths in the known list are unchanged."
+            )
+        )
+        row = QHBoxLayout()
+        self.path_edit = QLineEdit(str(library_root()))
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(self._browse)
+        row.addWidget(self.path_edit, 1)
+        row.addWidget(browse)
+        layout.addLayout(row)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self._ok)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _browse(self) -> None:
+        d = QFileDialog.getExistingDirectory(
+            self, "Library root", self.path_edit.text() or str(library_root())
+        )
+        if d:
+            self.path_edit.setText(d)
+
+    def _ok(self) -> None:
+        raw = self.path_edit.text().strip()
+        if not raw:
+            QMessageBox.warning(self, "imgdb", "Library root is required.")
+            return
+        try:
+            set_library_root(Path(raw))
+        except Exception as exc:
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        self.accept()
+
+
 class NewBottleDialog(QDialog):
     """Create an empty bottle under the library root."""
 
@@ -184,9 +245,16 @@ class NewBottleDialog(QDialog):
         self.created: Bottle | None = None
         self.setWindowTitle("New bottle")
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(f"Library root: {library_root()}"))
+        root_row = QHBoxLayout()
+        self.root_label = QLabel(f"Library root: {library_root()}")
+        self.root_label.setWordWrap(True)
+        root_row.addWidget(self.root_label, 1)
+        change_root = QPushButton("Change…")
+        change_root.clicked.connect(self._change_root)
+        root_row.addWidget(change_root)
+        layout.addLayout(root_row)
         self.name_edit = QLineEdit()
-        self.name_edit.setPlaceholderText("directory name")
+        self.name_edit.setPlaceholderText("directory name under library root")
         layout.addWidget(self.name_edit)
         self.copy_cats = QCheckBox("Copy tag categories and ratings from current bottle")
         if template is None:
@@ -203,6 +271,12 @@ class NewBottleDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self.name_edit.setFocus()
+
+    def _change_root(self) -> None:
+        dlg = LibraryRootDialog(self)
+        if dlg.exec_() != QDialog.Accepted:
+            return
+        self.root_label.setText(f"Library root: {library_root()}")
 
     def _ok(self) -> None:
         name = self.name_edit.text().strip()
@@ -1043,6 +1117,7 @@ class Main(QMainWindow):
         file_menu = self.menuBar().addMenu("&File")
         file_menu.addAction("Change User", self._change_user)
         file_menu.addAction("User Settings…", self._user_settings)
+        file_menu.addAction("Library Root…", self._library_root)
         file_menu.addAction("Change Bottle…", self.switch_bottle)
         file_menu.addAction("New Bottle…", self._new_bottle)
         file_menu.addAction("Add Bottle from Path…", self._add_bottle_from_path)
@@ -1163,6 +1238,10 @@ class Main(QMainWindow):
             QMessageBox.warning(self, "imgdb", str(exc))
             return
         self._adopt_bottle(new)
+
+    def _library_root(self):
+        dlg = LibraryRootDialog(self)
+        dlg.exec_()
 
     def _new_bottle(self):
         dlg = NewBottleDialog(template=self.bottle, parent=self)
