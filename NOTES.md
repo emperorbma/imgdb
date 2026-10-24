@@ -21,6 +21,7 @@ Python `imgdb` lives here.
 | Save File (export copy out) | Yes (viewer; tests) |
 | Transfer to another bottle (copy/move; tag check; optional create tags) | Yes (viewer; tests) |
 | New bottle (empty catalog under library root; optional copy categories) | Yes (picker / File / transfer; tests) |
+| Add bottle from path (register in gitignored imgdb.local.ini) | Yes (picker / File / transfer; tests) |
 | User login / Change User / Admin only if `is_admin='Y'` | Yes (plaintext password, same as Lazarus) |
 | User Settings / ratings visibility filter | Yes (semicolon rating ids; blank means all; stored 0 counts as unrated) |
 | Admin: Backup sqlite | Yes (`{base}/backup/imgdb.sqlite`) |
