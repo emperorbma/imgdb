@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from configparser import ConfigParser
 from pathlib import Path
@@ -10,6 +11,8 @@ from pathlib import Path
 DEFAULT_KNOWN_BOTTLES = ("2d", "3d")
 LOCAL_CONFIG_NAME = "imgdb.local.ini"
 _SKIP_DIRS = frozenset({"source", "source.old", "In", "inst"})
+_SCHEMA_PATH = Path(__file__).with_name("schema.sql")
+_BOTTLE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
 def repo_root() -> Path:
@@ -162,3 +165,99 @@ def discover_bottles(root: Path | None = None) -> list[Path]:
         if (p / "imgdb.ini").is_file() and (p / "data" / "imgdb.sqlite").is_file():
             found.append(rp)
     return found
+
+
+def schema_sql() -> str:
+    return _SCHEMA_PATH.read_text(encoding="utf-8")
+
+
+def validate_bottle_name(name: str) -> str:
+    name = name.strip()
+    if not name:
+        raise ValueError("empty bottle name")
+    if name in _SKIP_DIRS or name.lower() == "source":
+        raise ValueError(f"reserved bottle name: {name}")
+    if not _BOTTLE_NAME_RE.match(name):
+        raise ValueError(
+            "bottle name must start with a letter or digit and use only "
+            "letters, digits, dot, underscore, or hyphen"
+        )
+    return name
+
+
+def create_bottle(
+    name: str,
+    *,
+    root: Path | None = None,
+    template: Bottle | None = None,
+) -> Bottle:
+    """Bootstrap a new empty bottle under the library root.
+
+    Writes imgdb.ini, data/, images/, and a sqlite catalog from schema.sql.
+    When template is set, tag_categories and ratings are copied from it
+    (so transfers can keep the same category colors).
+    """
+    name = validate_bottle_name(name)
+    lib_root = (root if root is not None else library_root()).resolve()
+    lib_root.mkdir(parents=True, exist_ok=True)
+    base = (lib_root / name).resolve()
+    if not str(base).startswith(str(lib_root)):
+        raise ValueError("bottle path escapes library root")
+    if is_bottle(base):
+        raise FileExistsError(f"bottle already exists: {base}")
+    if base.exists() and any(base.iterdir()):
+        raise FileExistsError(f"directory is not empty: {base}")
+
+    data = base / "data"
+    images = base / "images"
+    data.mkdir(parents=True, exist_ok=True)
+    images.mkdir(parents=True, exist_ok=True)
+    (base / "imgdb.ini").write_text(
+        f"data={data}\nimages={images}\n", encoding="utf-8"
+    )
+    db_path = data / "imgdb.sqlite"
+    conn = sqlite3.connect(str(db_path))
+    try:
+        conn.executescript(schema_sql())
+        if template is not None:
+            _copy_catalog_meta(template, conn)
+        conn.commit()
+    finally:
+        conn.close()
+    return Bottle(base)
+
+
+def _copy_catalog_meta(template: Bottle, dest_conn: sqlite3.Connection) -> None:
+    """Replace default categories/ratings with those from template."""
+    dest_conn.execute("DELETE FROM tag_categories")
+    dest_conn.execute("DELETE FROM ratings")
+    for row in template.conn.execute(
+        """
+        SELECT category_id, display_singular, display_plural, orig_id, color
+        FROM tag_categories ORDER BY category_id
+        """
+    ):
+        dest_conn.execute(
+            """
+            INSERT INTO tag_categories(
+                category_id, display_singular, display_plural, orig_id, color
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                int(row["category_id"]),
+                row["display_singular"],
+                row["display_plural"],
+                row["orig_id"],
+                row["color"],
+            ),
+        )
+    for row in template.conn.execute(
+        "SELECT rating_id, orig_code, description FROM ratings ORDER BY rating_id"
+    ):
+        dest_conn.execute(
+            """
+            INSERT INTO ratings(rating_id, orig_code, description)
+            VALUES (?, ?, ?)
+            """,
+            (int(row["rating_id"]), row["orig_code"], row["description"]),
+        )
