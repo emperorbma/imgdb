@@ -167,3 +167,31 @@ def test_viewer_arrows_ignored_while_typing_tags(qapp, dummy_bottle):
     QTest.keyClick(win.viewer.tag_edit, Qt.Key_Right)
     _pump(qapp)
     assert int(win.viewer.rec["image_id"]) == start
+
+
+def test_viewer_next_past_last_stays_on_image(qapp, dummy_bottle):
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtTest import QTest
+
+    from imgdb_app.nav import last_image_id, prev_image_id
+
+    win = Main(dummy_bottle, _admin())
+    win.show()
+    _pump(qapp)
+    last = last_image_id(dummy_bottle)
+    assert last is not None
+    prior = prev_image_id(dummy_bottle, last)
+    assert prior is not None
+    win.viewer.setFocus()
+    QTest.keyClick(win.viewer, Qt.Key_End)
+    _pump(qapp)
+    assert int(win.viewer.rec["image_id"]) == last
+    # Past the end must not clear into the empty-bottle placeholder.
+    QTest.keyClick(win.viewer, Qt.Key_Right)
+    _pump(qapp)
+    assert win.viewer.rec is not None
+    assert int(win.viewer.rec["image_id"]) == last
+    assert "No images" not in win.viewer.info.text()
+    QTest.keyClick(win.viewer, Qt.Key_Left)
+    _pump(qapp)
+    assert int(win.viewer.rec["image_id"]) == prior

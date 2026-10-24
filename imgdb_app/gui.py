@@ -726,7 +726,7 @@ class Viewer(QWidget):
             return
         iid = next_image_id(self.bottle, int(self.rec["image_id"]), self.show_ratings)
         if iid is None:
-            self._show_rec(None)
+            # Already on the last visible image — stay put (do not clear to empty).
             return
         rec = get_image(self.bottle, iid)
         if rec:
@@ -738,6 +738,7 @@ class Viewer(QWidget):
             return
         iid = prev_image_id(self.bottle, int(self.rec["image_id"]), self.show_ratings)
         if iid is None:
+            # Already on the first visible image — stay put.
             return
         rec = get_image(self.bottle, iid)
         if rec:
