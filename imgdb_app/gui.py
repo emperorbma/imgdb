@@ -81,6 +81,11 @@ from .nav import (
 from .search import save_image_tags, search_images, tags_for_image
 from .thumbs import VIDEO, ensure_thumb
 
+_ZOOM_STEP = 1.25
+_ZOOM_MIN = 0.1
+_ZOOM_MAX = 16.0
+
+
 class BottleDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -354,6 +359,7 @@ class Viewer(QWidget):
         self._pix_lab: QLabel | None = None
         self._scroll: QScrollArea | None = None
         self._fit_pending = False
+        self._zoom = 1.0
         self.setFocusPolicy(Qt.StrongFocus)
 
         split = QSplitter(Qt.Horizontal)
@@ -384,9 +390,33 @@ class Viewer(QWidget):
             left_l.addWidget(b)
         self.actual = QCheckBox("Actual size")
         self.actual.setChecked(False)
-        self.actual.setToolTip("Show one image pixel per screen pixel. Off scales the picture to the pane.")
-        self.actual.toggled.connect(self._apply_fit)
+        self.actual.setToolTip(
+            "Show one image pixel per screen pixel (100% of native). "
+            "Off uses fit-to-pane as the 100% zoom baseline."
+        )
+        self.actual.toggled.connect(self._actual_toggled)
         left_l.addWidget(self.actual)
+        zoom_row = QHBoxLayout()
+        zoom_out = QPushButton("−")
+        zoom_out.setFixedWidth(32)
+        zoom_out.setToolTip("Zoom out (Ctrl+-)")
+        zoom_out.clicked.connect(self._zoom_out)
+        zoom_in = QPushButton("+")
+        zoom_in.setFixedWidth(32)
+        zoom_in.setToolTip("Zoom in (Ctrl++)")
+        zoom_in.clicked.connect(self._zoom_in)
+        fit_btn = QPushButton("Fit")
+        fit_btn.setToolTip("Fit to pane (Ctrl+0)")
+        fit_btn.clicked.connect(self._zoom_fit)
+        self.zoom_label = QLabel()
+        self.zoom_label.setMinimumWidth(48)
+        self._update_zoom_label()
+        zoom_row.addWidget(zoom_out)
+        zoom_row.addWidget(zoom_in)
+        zoom_row.addWidget(fit_btn)
+        zoom_row.addWidget(self.zoom_label)
+        zoom_row.addStretch(1)
+        left_l.addLayout(zoom_row)
         goto_row = QHBoxLayout()
         self.goto_edit = QLineEdit()
         self.goto_edit.setPlaceholderText("id")
@@ -447,10 +477,12 @@ class Viewer(QWidget):
             s()
 
         sc.activated.connect(_run)
+        self._shortcuts.append(sc)
         return sc
 
     def _install_shortcuts(self) -> None:
         # Image-viewer nav: works while focus is on the tree, media pane, etc.
+        self._shortcuts: list[QShortcut] = []
         self._bind_shortcut(Qt.Key_Left, self._prior)
         self._bind_shortcut(Qt.Key_Right, self._next)
         self._bind_shortcut(Qt.Key_Home, self._first)
@@ -458,10 +490,39 @@ class Viewer(QWidget):
         self._bind_shortcut("Ctrl+G", self._focus_goto, when_typing=True)
         if self.on_search is not None:
             self._bind_shortcut("Ctrl+F", self.on_search, when_typing=True)
+        # Explicit chords (QKeySequence.ZoomIn/Out can be empty on some platforms).
+        self._bind_shortcut("Ctrl+=", self._zoom_in)
+        self._bind_shortcut("Ctrl++", self._zoom_in)
+        self._bind_shortcut("Ctrl+-", self._zoom_out)
+        self._bind_shortcut("Ctrl+0", self._zoom_fit)
 
     def _focus_goto(self) -> None:
         self.goto_edit.setFocus()
         self.goto_edit.selectAll()
+
+    def _update_zoom_label(self) -> None:
+        self.zoom_label.setText(f"{int(round(self._zoom * 100))}%")
+
+    def _set_zoom(self, zoom: float) -> None:
+        self._zoom = max(_ZOOM_MIN, min(_ZOOM_MAX, float(zoom)))
+        self._update_zoom_label()
+        self._apply_fit()
+
+    def _zoom_in(self) -> None:
+        self._set_zoom(self._zoom * _ZOOM_STEP)
+
+    def _zoom_out(self) -> None:
+        self._set_zoom(self._zoom / _ZOOM_STEP)
+
+    def _zoom_fit(self) -> None:
+        self.actual.blockSignals(True)
+        self.actual.setChecked(False)
+        self.actual.blockSignals(False)
+        self._set_zoom(1.0)
+
+    def _actual_toggled(self, *_args) -> None:
+        # Actual size is native 100%; keep the zoom multiplier as-is.
+        self._apply_fit()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -472,12 +533,18 @@ class Viewer(QWidget):
         self._schedule_fit()
 
     def eventFilter(self, obj, event):
-        if (
-            self._scroll is not None
-            and obj is self._scroll.viewport()
-            and event.type() == QEvent.Resize
-        ):
-            self._apply_fit()
+        if self._scroll is not None and obj is self._scroll.viewport():
+            if event.type() == QEvent.Resize:
+                self._apply_fit()
+            elif (
+                event.type() == QEvent.Wheel
+                and event.modifiers() & Qt.ControlModifier
+            ):
+                if event.angleDelta().y() > 0:
+                    self._zoom_in()
+                elif event.angleDelta().y() < 0:
+                    self._zoom_out()
+                return True
         return super().eventFilter(obj, event)
 
     def _schedule_fit(self):
@@ -512,6 +579,8 @@ class Viewer(QWidget):
 
     def _show_rec(self, rec: dict | None) -> None:
         self.rec = rec
+        self._zoom = 1.0
+        self._update_zoom_label()
         self._clear_media()
         if rec is None:
             self.goto_edit.clear()
@@ -609,6 +678,22 @@ class Viewer(QWidget):
         lab.setMinimumSize(0, 0)
         lab.setMaximumSize(16777215, 16777215)
 
+    def _display_size(self, native_w: int, native_h: int) -> QSize | None:
+        """Pixel size to draw: fit or native baseline, times zoom."""
+        if native_w < 1 or native_h < 1:
+            return None
+        if self.actual.isChecked():
+            tw, th = native_w, native_h
+        else:
+            vw, vh = self._fit_area()
+            if vw < 32 or vh < 32:
+                return None
+            fitted = QSize(native_w, native_h).scaled(vw, vh, Qt.KeepAspectRatio)
+            tw, th = fitted.width(), fitted.height()
+        tw = max(1, int(round(tw * self._zoom)))
+        th = max(1, int(round(th * self._zoom)))
+        return QSize(tw, th)
+
     def _apply_fit(self, *_args):
         if self._movie is not None:
             self._apply_movie()
@@ -617,45 +702,53 @@ class Viewer(QWidget):
         lab = self._pix_lab
         if pix is None or lab is None:
             return
-        if self.actual.isChecked():
-            self._use_scrollbars(True)
-            lab.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-            lab.setPixmap(pix)
-            lab.setFixedSize(pix.size())
-            return
-        vw, vh = self._fit_area()
-        if vw < 32 or vh < 32:
+        size = self._display_size(pix.width(), pix.height())
+        if size is None:
             if self.isVisible():
                 self._schedule_fit()
             return
+        if size == pix.size():
+            shown = pix
+        else:
+            shown = pix.scaled(
+                size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation
+            )
+        lab.setPixmap(shown)
+        if self._needs_scrollbars(size):
+            self._use_scrollbars(True)
+            lab.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+            lab.setFixedSize(size)
+            return
         self._use_scrollbars(False)
         self._release_label()
-        lab.setPixmap(pix.scaled(vw, vh, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+    def _needs_scrollbars(self, size: QSize) -> bool:
+        """Scroll when the drawn image is larger than the viewport."""
+        vw, vh = self._fit_area()
+        return size.width() > vw + 1 or size.height() > vh + 1
 
     def _apply_movie(self) -> None:
         movie = self._movie
         lab = self._pix_lab
         if movie is None:
             return
-        if self.actual.isChecked():
-            movie.setScaledSize(QSize())
-            self._use_scrollbars(True)
-            frame = movie.frameRect()
-            if lab is not None and frame.width() > 0 and frame.height() > 0:
-                lab.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-                lab.setFixedSize(frame.size())
-            return
-        vw, vh = self._fit_area()
-        if vw < 32 or vh < 32:
-            if self.isVisible():
-                self._schedule_fit()
-            return
-        self._use_scrollbars(False)
-        self._release_label()
         frame = movie.frameRect()
         if frame.width() < 1 or frame.height() < 1:
             return
-        movie.setScaledSize(QSize(frame.width(), frame.height()).scaled(vw, vh, Qt.KeepAspectRatio))
+        size = self._display_size(frame.width(), frame.height())
+        if size is None:
+            if self.isVisible():
+                self._schedule_fit()
+            return
+        movie.setScaledSize(size)
+        if self._needs_scrollbars(size):
+            self._use_scrollbars(True)
+            if lab is not None:
+                lab.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+                lab.setFixedSize(size)
+            return
+        self._use_scrollbars(False)
+        self._release_label()
 
     def _reload_ratings(self) -> None:
         self._filling_rating = True
