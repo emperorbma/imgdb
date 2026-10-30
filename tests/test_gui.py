@@ -47,6 +47,8 @@ def test_main_starts_on_image_view(qapp, dummy_bottle):
     assert win.stack.currentWidget() is win.viewer
     assert win.viewer.rec is not None
     assert int(win.viewer.rec["image_id"]) == first_image_id(dummy_bottle)
+    win.close()
+    _pump(qapp)
 
 
 def _show(qapp, viewer) -> None:
@@ -136,6 +138,8 @@ def test_viewer_arrow_keys_navigate_images(qapp, dummy_bottle):
     QTest.keyClick(win.viewer, Qt.Key_Home)
     _pump(qapp)
     assert int(win.viewer.rec["image_id"]) == first
+    win.close()
+    _pump(qapp)
 
 
 def test_viewer_ctrl_g_focuses_goto_and_ctrl_f_opens_search(qapp, dummy_bottle):
@@ -153,6 +157,8 @@ def test_viewer_ctrl_g_focuses_goto_and_ctrl_f_opens_search(qapp, dummy_bottle):
     _pump(qapp)
     assert win.stack.currentWidget() is win.search_page
     assert win.search.hasFocus()
+    win.close()
+    _pump(qapp)
 
 
 def test_viewer_arrows_ignored_while_typing_tags(qapp, dummy_bottle):
@@ -167,6 +173,8 @@ def test_viewer_arrows_ignored_while_typing_tags(qapp, dummy_bottle):
     QTest.keyClick(win.viewer.tag_edit, Qt.Key_Right)
     _pump(qapp)
     assert int(win.viewer.rec["image_id"]) == start
+    win.close()
+    _pump(qapp)
 
 
 def test_viewer_next_past_last_stays_on_image(qapp, dummy_bottle):
@@ -195,3 +203,55 @@ def test_viewer_next_past_last_stays_on_image(qapp, dummy_bottle):
     QTest.keyClick(win.viewer, Qt.Key_Left)
     _pump(qapp)
     assert int(win.viewer.rec["image_id"]) == prior
+    win.close()
+    _pump(qapp)
+
+
+def test_viewer_zoom_in_enables_scrollbars(qapp, dummy_bottle, tmp_path):
+    from PyQt5.QtCore import Qt
+
+    big = tmp_path / "zoom.png"
+    _wide_png(big)
+    iid = add_image(dummy_bottle, big)
+    rec = get_image(dummy_bottle, iid)
+    assert rec is not None
+    viewer = Viewer(dummy_bottle, rec)
+    _show(qapp, viewer)
+    assert viewer._zoom == 1.0
+    fit_pix = viewer._pix_lab.pixmap()
+    assert fit_pix is not None
+    fit_w = fit_pix.width()
+    viewer._zoom_in()
+    _pump(qapp)
+    assert viewer._zoom > 1.0
+    zoomed = viewer._pix_lab.pixmap()
+    assert zoomed is not None
+    assert zoomed.width() > fit_w
+    assert viewer._scroll is not None
+    assert viewer._scroll.horizontalScrollBarPolicy() == Qt.ScrollBarAsNeeded
+    assert viewer._scroll.verticalScrollBarPolicy() == Qt.ScrollBarAsNeeded
+    viewer._zoom_fit()
+    _pump(qapp)
+    assert viewer._zoom == 1.0
+    assert viewer.actual.isChecked() is False
+    assert viewer._scroll.horizontalScrollBarPolicy() == Qt.ScrollBarAlwaysOff
+
+
+def test_viewer_zoom_resets_on_image_change(qapp, dummy_bottle):
+    from imgdb_app.nav import next_image_id
+
+    win = Main(dummy_bottle, _admin())
+    win.show()
+    _pump(qapp)
+    win.viewer._zoom_in()
+    _pump(qapp)
+    assert win.viewer._zoom > 1.0
+    start = int(win.viewer.rec["image_id"])
+    nxt = next_image_id(dummy_bottle, start)
+    assert nxt is not None
+    win.viewer._next()
+    _pump(qapp)
+    assert win.viewer._zoom == 1.0
+    assert win.viewer.zoom_label.text() == "100%"
+    win.close()
+    _pump(qapp)
