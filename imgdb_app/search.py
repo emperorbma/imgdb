@@ -134,6 +134,65 @@ def get_or_create_tag_id(bottle: Bottle, name: str) -> int:
     return int(cur.lastrowid)
 
 
+def _tag_names_for_image(bottle: Bottle, image_id: int) -> list[str]:
+    return [
+        r["tag_name"]
+        for r in bottle.conn.execute(
+            """
+            SELECT t.tag_name FROM image_tags it
+            JOIN tags t ON t.tag_id = it.tag_id
+            WHERE it.image_id = ?
+            ORDER BY t.tag_name
+            """,
+            (image_id,),
+        )
+    ]
+
+
+def _recount_tags(bottle: Bottle, tag_ids: set[int]) -> None:
+    if not tag_ids:
+        return
+    placeholders = ",".join("?" * len(tag_ids))
+    bottle.conn.execute(
+        f"""
+        UPDATE tags SET count = (
+            SELECT COUNT(*) FROM image_tags WHERE tag_id = tags.tag_id
+        )
+        WHERE tag_id IN ({placeholders})
+        """,
+        list(tag_ids),
+    )
+
+
+def add_tags_to_image(
+    bottle: Bottle, image_id: int, names: Iterable[str]
+) -> list[str]:
+    """Add tags by name without removing existing ones. Aliases resolved."""
+    existing = {
+        int(r[0])
+        for r in bottle.conn.execute(
+            "SELECT tag_id FROM image_tags WHERE image_id=?", (image_id,)
+        )
+    }
+    touched = set(existing)
+    for raw in names:
+        name = raw.strip().lower()
+        if not name:
+            continue
+        tid = get_or_create_tag_id(bottle, name)
+        if tid in existing:
+            continue
+        bottle.conn.execute(
+            "INSERT INTO image_tags (image_id, tag_id) VALUES (?, ?)",
+            (image_id, tid),
+        )
+        existing.add(tid)
+        touched.add(tid)
+    _recount_tags(bottle, touched)
+    bottle.conn.commit()
+    return _tag_names_for_image(bottle, image_id)
+
+
 def save_image_tags(bottle: Bottle, image_id: int, text: str) -> list[str]:
     """Replace tags on an image. Space/comma separated names; aliases resolved."""
     tokens: list[str] = []
@@ -157,28 +216,6 @@ def save_image_tags(bottle: Bottle, image_id: int, text: str) -> list[str]:
         "INSERT INTO image_tags (image_id, tag_id) VALUES (?, ?)",
         [(image_id, tid) for tid in new_ids],
     )
-    touched = old | new_set
-    if touched:
-        placeholders = ",".join("?" * len(touched))
-        bottle.conn.execute(
-            f"""
-            UPDATE tags SET count = (
-                SELECT COUNT(*) FROM image_tags WHERE tag_id = tags.tag_id
-            )
-            WHERE tag_id IN ({placeholders})
-            """,
-            list(touched),
-        )
+    _recount_tags(bottle, old | new_set)
     bottle.conn.commit()
-    return [
-        r["tag_name"]
-        for r in bottle.conn.execute(
-            """
-            SELECT t.tag_name FROM image_tags it
-            JOIN tags t ON t.tag_id = it.tag_id
-            WHERE it.image_id = ?
-            ORDER BY t.tag_name
-            """,
-            (image_id,),
-        )
-    ]
+    return _tag_names_for_image(bottle, image_id)
