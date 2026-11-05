@@ -66,6 +66,11 @@ from .files import (
     replace_image,
     set_image_rating,
 )
+from .import_folder import (
+    import_folder,
+    plan_import,
+    suggest_segment_checks,
+)
 from .transfer import MissingTags, plan_transfer, transfer_image
 from .query import list_tables, run_sql
 from .nav import (
@@ -1225,6 +1230,195 @@ class AliasesDialog(QDialog):
         self._reload()
 
 
+class ImportFolderDialog(QDialog):
+    """Pick a folder, tick path tokens that should become tags, preview, import."""
+
+    _PREVIEW_LIMIT = 80
+
+    def __init__(self, bottle: Bottle, user_id: int = 2, parent=None):
+        super().__init__(parent)
+        self.bottle = bottle
+        self.user_id = user_id
+        self.result = None
+        self._segment_boxes: list[QCheckBox] = []
+        self.setWindowTitle("Import folder")
+        self.resize(720, 560)
+        layout = QVBoxLayout(self)
+
+        layout.addWidget(
+            QLabel(
+                "Import media under a folder. Check path segments that should "
+                "become tags; leave staging folders unchecked to mask them."
+            )
+        )
+
+        path_row = QHBoxLayout()
+        self.path_edit = QLineEdit()
+        self.path_edit.setPlaceholderText("folder to scan")
+        self.path_edit.editingFinished.connect(self._reload_segments)
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(self._browse)
+        path_row.addWidget(self.path_edit, 1)
+        path_row.addWidget(browse)
+        layout.addLayout(path_row)
+
+        layout.addWidget(QLabel("Path tokens (checked = tag):"))
+        self.seg_host = QWidget()
+        self.seg_row = QHBoxLayout(self.seg_host)
+        self.seg_row.setContentsMargins(0, 0, 0, 0)
+        self.seg_row.addStretch(1)
+        seg_scroll = QScrollArea()
+        seg_scroll.setWidgetResizable(True)
+        seg_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        seg_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        seg_scroll.setFixedHeight(52)
+        seg_scroll.setWidget(self.seg_host)
+        layout.addWidget(seg_scroll)
+
+        self.dup_box = QCheckBox(
+            "If hash already exists, still apply path tags to that image"
+        )
+        layout.addWidget(self.dup_box)
+
+        layout.addWidget(QLabel("Predictive view (what would be imported):"))
+        self.preview = QTextEdit()
+        self.preview.setReadOnly(True)
+        layout.addWidget(self.preview, 1)
+
+        self.status = QLabel("")
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.Ok | QDialogButtonBox.Cancel
+        )
+        buttons.button(QDialogButtonBox.Ok).setText("Import")
+        buttons.accepted.connect(self._import)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self._buttons = buttons
+
+    def _browse(self):
+        start = self.path_edit.text().strip() or str(library_root())
+        d = QFileDialog.getExistingDirectory(self, "Import folder", start)
+        if not d:
+            return
+        self.path_edit.setText(d)
+        self._reload_segments()
+
+    def _source(self) -> Path | None:
+        raw = self.path_edit.text().strip()
+        if not raw:
+            return None
+        path = Path(raw).expanduser()
+        return path if path.is_dir() else None
+
+    def _segment_checks(self) -> list[tuple[str, bool]]:
+        return [(b.text(), b.isChecked()) for b in self._segment_boxes]
+
+    def _clear_segments(self) -> None:
+        while self.seg_row.count():
+            item = self.seg_row.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+        self._segment_boxes = []
+
+    def _reload_segments(self) -> None:
+        self._clear_segments()
+        source = self._source()
+        if source is None:
+            self.seg_row.addStretch(1)
+            self._update_preview()
+            return
+        try:
+            checks = suggest_segment_checks(source)
+        except Exception as exc:
+            self.status.setText(str(exc))
+            self.seg_row.addStretch(1)
+            self._update_preview()
+            return
+        for i, (name, checked) in enumerate(checks):
+            if i:
+                slash = QLabel("/")
+                slash.setStyleSheet("color: gray;")
+                self.seg_row.addWidget(slash)
+            box = QCheckBox(name)
+            box.setChecked(checked)
+            box.setToolTip(
+                "Tag" if checked else "Masked (not a tag) — toggle to change"
+            )
+            box.toggled.connect(self._update_preview)
+            self.seg_row.addWidget(box)
+            self._segment_boxes.append(box)
+        self.seg_row.addStretch(1)
+        self._update_preview()
+
+    def _update_preview(self, *_args) -> None:
+        source = self._source()
+        if source is None:
+            self.preview.setPlainText("Choose a folder to scan.")
+            self.status.setText("")
+            return
+        try:
+            items = plan_import(
+                source, segment_checks=self._segment_checks()
+            )
+        except Exception as exc:
+            self.preview.setPlainText(str(exc))
+            self.status.setText("")
+            return
+        lines: list[str] = []
+        for item in items[: self._PREVIEW_LIMIT]:
+            try:
+                rel = item.path.relative_to(source)
+            except ValueError:
+                rel = item.path
+            tag_s = " ".join(item.tags) if item.tags else "(no path tags)"
+            lines.append(f"{rel}  →  {tag_s}")
+        extra = len(items) - self._PREVIEW_LIMIT
+        if extra > 0:
+            lines.append(f"… and {extra} more")
+        if not lines:
+            lines.append("(no media files found under this folder)")
+        self.preview.setPlainText("\n".join(lines))
+        self.status.setText(f"{len(items)} file(s) would be imported into {self.bottle.base.name}.")
+
+    def _import(self):
+        source = self._source()
+        if source is None:
+            QMessageBox.warning(self, "imgdb", "Choose an existing folder.")
+            return
+        checks = self._segment_checks()
+        on_dup = "tag" if self.dup_box.isChecked() else "skip"
+        self._buttons.setEnabled(False)
+        self.status.setText("Importing…")
+        QApplication.processEvents()
+        try:
+            result = import_folder(
+                self.bottle,
+                source,
+                segment_checks=checks,
+                user_id=self.user_id,
+                on_duplicate=on_dup,
+            )
+        except Exception as exc:
+            self._buttons.setEnabled(True)
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        self.result = result
+        parts = [
+            f"Added {result.added_count}",
+            f"skipped duplicates {len(result.skipped_dup)}",
+        ]
+        if result.tagged_existing_count:
+            parts.append(f"tagged existing {result.tagged_existing_count}")
+        if result.errors:
+            parts.append(f"errors {len(result.errors)}")
+        QMessageBox.information(self, "imgdb", "; ".join(parts) + ".")
+        self.accept()
+
+
 class Main(QMainWindow):
     def __init__(self, bottle: Bottle, user: User):
         super().__init__()
@@ -1240,6 +1434,7 @@ class Main(QMainWindow):
         file_menu.addAction("Change Bottle…", self.switch_bottle)
         file_menu.addAction("New Bottle…", self._new_bottle)
         file_menu.addAction("Add Bottle from Path…", self._add_bottle_from_path)
+        file_menu.addAction("Import Folder…", self._import_folder)
         file_menu.addAction(
             "Repair Bottle Paths…", self._repair_bottle_paths
         )
@@ -1423,6 +1618,13 @@ class Main(QMainWindow):
             new.close()
             return
         self._adopt_bottle(new)
+
+    def _import_folder(self):
+        dlg = ImportFolderDialog(self.bottle, user_id=self.user_id, parent=self)
+        if dlg.exec_() != QDialog.Accepted:
+            return
+        self.run_search()
+        self._keep_visible_image()
 
     def _adopt_bottle(self, new: Bottle) -> None:
         self.bottle.close()
