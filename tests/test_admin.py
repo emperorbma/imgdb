@@ -5,9 +5,10 @@ from imgdb_app.admin import (
     delete_alias,
     list_aliases,
     recount_tags,
+    rename_tag,
     upsert_alias,
 )
-from imgdb_app.search import resolve_tag_ids, save_image_tags, search_images
+from imgdb_app.search import resolve_tag_ids, save_image_tags, search_images, tags_for_image
 
 
 def test_backup_copies_sqlite(dummy_bottle, tmp_path):
@@ -45,3 +46,59 @@ def test_recount_and_aliases(dummy_bottle):
     assert any(h["image_id"] == iid for h in hits)
     delete_alias(dummy_bottle, "canon")
     assert list_aliases(dummy_bottle) == []
+
+
+def test_rename_tag_simple(dummy_bottle):
+    iid = dummy_bottle.conn.execute(
+        "SELECT image_id FROM images LIMIT 1"
+    ).fetchone()[0]
+    save_image_tags(dummy_bottle, iid, "oldname")
+    result = rename_tag(dummy_bottle, "oldname", "newname")
+    assert result["merged"] is False
+    assert result["new_name"] == "newname"
+    names = [t[3] for t in tags_for_image(dummy_bottle, iid)]
+    assert names == ["newname"]
+    assert (
+        dummy_bottle.conn.execute(
+            "SELECT COUNT(*) FROM tags WHERE tag_name='oldname'"
+        ).fetchone()[0]
+        == 0
+    )
+
+
+def test_rename_tag_merges_into_existing(dummy_bottle):
+    rows = dummy_bottle.conn.execute(
+        "SELECT image_id FROM images ORDER BY image_id"
+    ).fetchall()
+    a_id, b_id = int(rows[0][0]), int(rows[1][0])
+    save_image_tags(dummy_bottle, a_id, "alpha")
+    save_image_tags(dummy_bottle, b_id, "beta")
+    result = rename_tag(dummy_bottle, "beta", "alpha")
+    assert result["merged"] is True
+    assert [t[3] for t in tags_for_image(dummy_bottle, b_id)] == ["alpha"]
+    assert (
+        dummy_bottle.conn.execute(
+            "SELECT COUNT(*) FROM tags WHERE tag_name='beta'"
+        ).fetchone()[0]
+        == 0
+    )
+    count = dummy_bottle.conn.execute(
+        "SELECT count FROM tags WHERE tag_name='alpha'"
+    ).fetchone()[0]
+    assert count == 2
+
+
+def test_rename_tag_into_alias_target(dummy_bottle):
+    iid = dummy_bottle.conn.execute(
+        "SELECT image_id FROM images LIMIT 1"
+    ).fetchone()[0]
+    save_image_tags(dummy_bottle, iid, "canonical other")
+    upsert_alias(dummy_bottle, "nick", "canonical")
+    other_id = dummy_bottle.conn.execute(
+        "SELECT image_id FROM images ORDER BY image_id DESC LIMIT 1"
+    ).fetchone()[0]
+    save_image_tags(dummy_bottle, other_id, "other")
+    result = rename_tag(dummy_bottle, "other", "nick")
+    assert result["merged"] is True
+    names = [t[3] for t in tags_for_image(dummy_bottle, other_id)]
+    assert names == ["canonical"]
