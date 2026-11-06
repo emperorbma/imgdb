@@ -37,7 +37,14 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from .admin import backup_database, delete_alias, list_aliases, recount_tags, upsert_alias
+from .admin import (
+    backup_database,
+    delete_alias,
+    list_aliases,
+    recount_tags,
+    rename_tag,
+    upsert_alias,
+)
 from .auth import (
     User,
     list_ratings,
@@ -1234,6 +1241,66 @@ class AliasesDialog(QDialog):
         self._reload()
 
 
+class RenameTagDialog(QDialog):
+    """Admin edit window: rename a tag, or merge into an existing name."""
+
+    def __init__(self, bottle: Bottle, parent=None):
+        super().__init__(parent)
+        self.bottle = bottle
+        self.setWindowTitle("Rename Tag")
+        self.resize(420, 200)
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            QLabel(
+                "Rename a canonical tag. If the new name already exists "
+                "(or is an alias), images are merged onto that tag."
+            )
+        )
+        form = QVBoxLayout()
+        self.old_edit = QLineEdit()
+        self.old_edit.setPlaceholderText("current tag name")
+        self.new_edit = QLineEdit()
+        self.new_edit.setPlaceholderText("new tag name")
+        self.new_edit.returnPressed.connect(self._rename)
+        form.addWidget(QLabel("From"))
+        form.addWidget(self.old_edit)
+        form.addWidget(QLabel("To"))
+        form.addWidget(self.new_edit)
+        layout.addLayout(form)
+        self.status = QLabel("")
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Close)
+        buttons.button(QDialogButtonBox.Ok).setText("Rename")
+        buttons.accepted.connect(self._rename)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.old_edit.setFocus()
+
+    def _rename(self):
+        try:
+            result = rename_tag(
+                self.bottle, self.old_edit.text(), self.new_edit.text()
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        if result["merged"]:
+            msg = (
+                f"Merged {result['old_name']!r} into {result['new_name']!r} "
+                f"(tag_id {result['tag_id']})."
+            )
+        else:
+            msg = (
+                f"Renamed {result['old_name']!r} → {result['new_name']!r} "
+                f"(tag_id {result['tag_id']})."
+            )
+        self.status.setText(msg)
+        self.old_edit.setText(result["new_name"])
+        self.new_edit.clear()
+        self.new_edit.setFocus()
+
+
 class ImportFolderDialog(QDialog):
     """Pick a folder, tick path tokens that should become tags, preview, import."""
 
@@ -1449,6 +1516,7 @@ class Main(QMainWindow):
         self.admin_menu = self.menuBar().addMenu("&Admin")
         self.admin_menu.addAction("Backup Database", self._backup)
         self.admin_menu.addAction("Edit Aliases", self._aliases)
+        self.admin_menu.addAction("Rename Tag…", self._rename_tag)
         self.admin_menu.addAction("Recount Tags", self._recount)
         self.admin_menu.addAction("Query…", self._query)
         self.admin_menu.menuAction().setVisible(user.is_admin)
@@ -1541,6 +1609,12 @@ class Main(QMainWindow):
 
     def _aliases(self):
         AliasesDialog(self.bottle, self).exec_()
+
+    def _rename_tag(self):
+        RenameTagDialog(self.bottle, self).exec_()
+        self.run_search()
+        if self.viewer.rec is not None:
+            self.viewer._fill_tags()
 
     def _recount(self):
         try:

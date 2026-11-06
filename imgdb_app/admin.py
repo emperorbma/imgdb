@@ -76,3 +76,123 @@ def delete_alias(bottle: Bottle, alias: str) -> None:
         "DELETE FROM tag_aliases WHERE alias=?", (alias.strip().lower(),)
     )
     bottle.conn.commit()
+
+
+def _tag_id_by_name(bottle: Bottle, name: str) -> int | None:
+    row = bottle.conn.execute(
+        "SELECT tag_id FROM tags WHERE tag_name=?", (name,)
+    ).fetchone()
+    return int(row[0]) if row else None
+
+
+def _alias_target(bottle: Bottle, name: str) -> int | None:
+    row = bottle.conn.execute(
+        "SELECT tag_id FROM tag_aliases WHERE lower(alias)=?", (name,)
+    ).fetchone()
+    return int(row[0]) if row else None
+
+
+def rename_tag(bottle: Bottle, old_name: str, new_name: str) -> dict:
+    """Rename a tag, or merge into an existing tag / alias target.
+
+    Returns ``{"tag_id", "old_name", "new_name", "merged"}``.
+    """
+    old = old_name.strip().lower()
+    new = new_name.strip().lower()
+    if not old or not new:
+        raise ValueError("old and new tag names required")
+    if old == new:
+        tid = _tag_id_by_name(bottle, old)
+        if tid is None:
+            raise ValueError(f"tag {old!r} not found")
+        return {
+            "tag_id": tid,
+            "old_name": old,
+            "new_name": new,
+            "merged": False,
+        }
+
+    old_id = _tag_id_by_name(bottle, old)
+    if old_id is None:
+        raise ValueError(f"tag {old!r} not found")
+
+    new_id = _tag_id_by_name(bottle, new)
+    if new_id is None:
+        alias_tid = _alias_target(bottle, new)
+        if alias_tid is not None:
+            if alias_tid == old_id:
+                # Alias already points here — just rename the canonical row.
+                bottle.conn.execute(
+                    "UPDATE tags SET tag_name=? WHERE tag_id=?", (new, old_id)
+                )
+                bottle.conn.execute(
+                    "DELETE FROM tag_aliases WHERE lower(alias)=?", (new,)
+                )
+                bottle.conn.commit()
+                return {
+                    "tag_id": old_id,
+                    "old_name": old,
+                    "new_name": new,
+                    "merged": False,
+                }
+            new_id = alias_tid
+
+    if new_id is None:
+        bottle.conn.execute(
+            "UPDATE tags SET tag_name=? WHERE tag_id=?", (new, old_id)
+        )
+        # Drop a redundant alias that matched the new canonical name.
+        bottle.conn.execute(
+            "DELETE FROM tag_aliases WHERE lower(alias)=? AND tag_id=?",
+            (new, old_id),
+        )
+        bottle.conn.commit()
+        return {
+            "tag_id": old_id,
+            "old_name": old,
+            "new_name": new,
+            "merged": False,
+        }
+
+    if new_id == old_id:
+        return {
+            "tag_id": old_id,
+            "old_name": old,
+            "new_name": new,
+            "merged": False,
+        }
+
+    # Merge old_id → new_id: move memberships, retarget aliases, drop old row.
+    bottle.conn.execute(
+        """
+        INSERT OR IGNORE INTO image_tags(image_id, tag_id)
+        SELECT image_id, ? FROM image_tags WHERE tag_id=?
+        """,
+        (new_id, old_id),
+    )
+    bottle.conn.execute("DELETE FROM image_tags WHERE tag_id=?", (old_id,))
+    bottle.conn.execute(
+        "UPDATE tag_aliases SET tag_id=? WHERE tag_id=?", (new_id, old_id)
+    )
+    # Avoid duplicate alias rows that now collide on the new name.
+    bottle.conn.execute(
+        "DELETE FROM tag_aliases WHERE lower(alias)=? AND tag_id=?",
+        (new, new_id),
+    )
+    bottle.conn.execute("DELETE FROM tags WHERE tag_id=?", (old_id,))
+    bottle.conn.execute(
+        """
+        UPDATE tags SET count = (
+            SELECT COUNT(*) FROM image_tags WHERE tag_id = tags.tag_id
+        )
+        WHERE tag_id=?
+        """,
+        (new_id,),
+    )
+    bottle.conn.commit()
+    return {
+        "tag_id": new_id,
+        "old_name": old,
+        "new_name": new,
+        "merged": True,
+    }

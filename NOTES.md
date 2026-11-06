@@ -31,6 +31,7 @@ Python `imgdb` lives here.
 | User Settings / ratings visibility filter | Yes (File → User Settings… edit window; blank means all; Admin seeded blank) |
 | Admin: Backup sqlite | Yes (`{base}/backup/imgdb.sqlite`) |
 | Admin: Edit Aliases | Yes |
+| Admin: Rename Tag (merge if target exists) | Yes (Admin → Rename Tag…; tests) |
 | Admin: Recount Tags | Yes (one SQL UPDATE) |
 | Admin: Query Util (raw SQL grid) | Yes (table click → SELECT * LIMIT 100 + run; one statement) |
 | Scan `images/` for files not in sqlite (`AddMissingFilesFromDBDirs`) | **Commented out in Pascal too** |
