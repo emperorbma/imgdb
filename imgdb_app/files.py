@@ -167,6 +167,34 @@ def replace_image(bottle: Bottle, image_id: int, src: Path, user_id: int = 2) ->
     return new_hash
 
 
+def export_suggested_name(rec: dict) -> str:
+    """Filename for Save File: original stem when possible, always with ``.ext``.
+
+    Stored ``filename`` is capped at 64 chars and often loses its extension.
+    """
+    ext = str(rec.get("ext") or "bin").lstrip(".").lower() or "bin"
+    raw = str(rec.get("filename") or "").strip()
+    iid = rec.get("image_id")
+    fallback = f"image_{iid}" if iid is not None else "image"
+    if not raw:
+        return f"{fallback}.{ext}"
+    name = Path(raw).name
+    suffix = Path(name).suffix.lstrip(".").lower()
+    if suffix == ext:
+        stem = Path(name).stem
+    else:
+        # Truncated or extensionless catalog name — keep it as the stem.
+        stem = name.rstrip(".")
+    stem = stem.strip() or fallback
+    return f"{stem}.{ext}"
+
+
+def export_suggested_path(rec: dict, directory: Path | None = None) -> Path:
+    """Default Save File path under ``directory`` (default: ``$HOME``)."""
+    base = Path.home() if directory is None else Path(directory)
+    return base.expanduser() / export_suggested_name(rec)
+
+
 def export_image(bottle: Bottle, image_id: int, dest: Path) -> Path:
     rec = get_image(bottle, image_id)
     if rec is None:
@@ -174,9 +202,13 @@ def export_image(bottle: Bottle, image_id: int, dest: Path) -> Path:
     src = bottle.file_for(rec["hash"])
     if not src.is_file():
         raise FileNotFoundError(src)
-    dest = dest.resolve()
+    dest = dest.expanduser()
+    if not dest.is_absolute():
+        dest = (Path.home() / dest).resolve()
+    else:
+        dest = dest.resolve()
     if dest.suffix == "":
-        dest = dest.with_suffix("." + rec["ext"])
+        dest = dest.with_suffix("." + str(rec["ext"]).lstrip("."))
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, dest)
     return dest

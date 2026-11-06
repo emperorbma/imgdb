@@ -61,6 +61,7 @@ from .files import (
     DuplicateHash,
     add_image,
     export_image,
+    export_suggested_path,
     get_image,
     open_external,
     replace_image,
@@ -893,7 +894,9 @@ class Viewer(QWidget):
         self._fill_tags()
 
     def _add_file(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Add File")
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Add File", str(Path.home())
+        )
         if not path:
             return
         try:
@@ -924,7 +927,9 @@ class Viewer(QWidget):
     def _replace_file(self):
         if self.rec is None:
             return
-        path, _ = QFileDialog.getOpenFileName(self, "Replace File")
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Replace File", str(Path.home())
+        )
         if not path:
             return
         try:
@@ -944,9 +949,8 @@ class Viewer(QWidget):
     def _export_file(self):
         if self.rec is None:
             return
-        ext = self.rec.get("ext") or "bin"
         path, _ = QFileDialog.getSaveFileName(
-            self, "Save File", self.rec.get("filename") or f"image.{ext}"
+            self, "Save File", str(export_suggested_path(self.rec))
         )
         if not path:
             return
@@ -1737,7 +1741,9 @@ class Main(QMainWindow):
         self._set_page(p)
 
     def add_file(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Add File")
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Add File", str(Path.home())
+        )
         if not path:
             return
         try:

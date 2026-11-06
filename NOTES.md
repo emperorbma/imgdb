@@ -21,7 +21,7 @@ Python `imgdb` lives here.
 | Open File (external viewer) | Yes (xdg-open / QDesktopServices) |
 | Add File (MD5, copy into `XX/<md5>`, dedup) | Yes (viewer + main; tests) |
 | Replace File | Yes (viewer; tests) |
-| Save File (export copy out) | Yes (viewer; tests) |
+| Save File (export copy out) | Yes (viewer; `$HOME` + stem.ext suggestion; tests) |
 | Transfer to another bottle (copy/move; tag check; optional create tags) | Yes (viewer; tests) |
 | New bottle (empty catalog under library root; optional copy categories) | Yes (picker / File / transfer; tests) |
 | Add bottle from path (register in gitignored imgdb.master.ini) | Yes (picker / File / transfer; tests) |
