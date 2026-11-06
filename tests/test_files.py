@@ -85,3 +85,26 @@ def test_export_writes_copy_with_extension(dummy_bottle, tmp_path: Path):
     assert written.suffix == f".{ext}"
     assert written.is_file()
     assert file_md5(written) == h
+
+
+def test_export_suggested_name_restores_extension():
+    from imgdb_app.files import export_suggested_name, export_suggested_path
+
+    # Catalog often stores a truncated basename with no extension.
+    assert (
+        export_suggested_name(
+            {"image_id": 9, "filename": "very_long_photo_name_cut_off", "ext": "png"}
+        )
+        == "very_long_photo_name_cut_off.png"
+    )
+    assert (
+        export_suggested_name({"image_id": 3, "filename": "shot.jpg", "ext": "jpg"})
+        == "shot.jpg"
+    )
+    assert export_suggested_name({"image_id": 7, "filename": "", "ext": "webp"}) == (
+        "image_7.webp"
+    )
+    path = export_suggested_path(
+        {"image_id": 1, "filename": "x", "ext": "png"}, directory=Path("/tmp")
+    )
+    assert path == Path("/tmp/x.png")
