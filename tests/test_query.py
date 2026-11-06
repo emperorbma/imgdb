@@ -1,4 +1,4 @@
-from imgdb_app.query import list_tables, run_sql
+from imgdb_app.query import default_select_sql, list_tables, quote_ident, run_sql
 
 
 def test_query_select_and_update(dummy_bottle):
@@ -21,3 +21,35 @@ def test_query_rejects_two_statements(dummy_bottle):
         assert "one statement" in str(exc)
     else:
         raise AssertionError("two statements should fail")
+
+
+def test_default_select_sql_quotes_and_limits():
+    assert default_select_sql("images") == 'SELECT * FROM "images" LIMIT 100'
+    assert default_select_sql("tag_aliases", limit=20) == (
+        'SELECT * FROM "tag_aliases" LIMIT 20'
+    )
+    assert quote_ident('weird"name') == '"weird""name"'
+
+
+def test_query_dialog_table_click_loads_select(dummy_bottle):
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtWidgets import QApplication
+
+    from imgdb_app.gui import QueryDialog
+
+    app = QApplication.instance() or QApplication([])
+    dlg = QueryDialog(dummy_bottle)
+    dlg.show()
+    app.processEvents()
+    matches = dlg.tables.findItems("images", Qt.MatchExactly)
+    assert matches
+    dlg._load_table(matches[0])
+    app.processEvents()
+    assert 'SELECT * FROM "images"' in dlg.sql.toPlainText()
+    assert dlg.grid.columnCount() >= 1
+    assert dlg.grid.rowCount() == 2
+    dlg.close()
+    app.processEvents()

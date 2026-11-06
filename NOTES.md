@@ -28,11 +28,11 @@ Python `imgdb` lives here.
 | Library root config (base path for relative bottle names) | Yes (`[library] root=` / File → Library Root…; tests) |
 | Stale imgdb.ini data=/images= after moving bottles | Falls back to `{base}/data`; rewrites on open / add-from-path / File → Repair Bottle Paths… |
 | User login / Change User / Admin only if `is_admin='Y'` | Yes (plaintext password, same as Lazarus) |
-| User Settings / ratings visibility filter | Yes (semicolon rating ids; blank means all; Admin seeded blank; stored 0 counts as unrated) |
+| User Settings / ratings visibility filter | Yes (File → User Settings… edit window; blank means all; Admin seeded blank) |
 | Admin: Backup sqlite | Yes (`{base}/backup/imgdb.sqlite`) |
 | Admin: Edit Aliases | Yes |
 | Admin: Recount Tags | Yes (one SQL UPDATE) |
-| Admin: Query Util (raw SQL grid) | Yes (one statement; result grid or row count) |
+| Admin: Query Util (raw SQL grid) | Yes (table click → SELECT * LIMIT 100 + run; one statement) |
 | Scan `images/` for files not in sqlite (`AddMissingFilesFromDBDirs`) | **Commented out in Pascal too** |
 | Pools / `tag_implications` | Schema only, never a UI |
 
