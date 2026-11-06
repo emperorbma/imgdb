@@ -28,7 +28,7 @@ Python `imgdb` lives here.
 | Library root config (base path for relative bottle names) | Yes (`[library] root=` / File → Library Root…; tests) |
 | Stale imgdb.ini data=/images= after moving bottles | Falls back to `{base}/data`; rewrites on open / add-from-path / File → Repair Bottle Paths… |
 | User login / Change User / Admin only if `is_admin='Y'` | Yes (plaintext password, same as Lazarus) |
-| User Settings / ratings visibility filter | Yes (semicolon rating ids; blank means all; stored 0 counts as unrated) |
+| User Settings / ratings visibility filter | Yes (semicolon rating ids; blank means all; Admin seeded blank; stored 0 counts as unrated) |
 | Admin: Backup sqlite | Yes (`{base}/backup/imgdb.sqlite`) |
 | Admin: Edit Aliases | Yes |
 | Admin: Recount Tags | Yes (one SQL UPDATE) |

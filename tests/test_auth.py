@@ -1,6 +1,19 @@
 from imgdb_app.auth import login
 
 
+def test_admin_seeded_show_ratings_blank_means_all(dummy_bottle):
+    from imgdb_app.auth import login, rating_allowed
+
+    row = dummy_bottle.conn.execute(
+        "SELECT show_ratings FROM users WHERE user_name='Admin'"
+    ).fetchone()
+    assert row[0] == ""
+    user = login(dummy_bottle, "Admin", "")
+    assert user is not None
+    assert user.show_ratings == ""
+    assert rating_allowed(user.show_ratings, 5)
+
+
 def test_admin_empty_password_is_admin(dummy_bottle):
     user = login(dummy_bottle, "Admin", "")
     assert user is not None
@@ -50,3 +63,7 @@ def test_show_ratings_roundtrip(dummy_bottle):
     user = login(dummy_bottle, "Admin", "")
     assert user is not None
     assert user.show_ratings == "1;4"
+    # Checking every rating id stores blank (unrestricted), not 1;2;3;4;5.
+    all_ids = [rid for rid, _ in list_ratings(dummy_bottle)]
+    assert save_show_ratings(dummy_bottle, 1, all_ids) == ""
+    assert save_show_ratings(dummy_bottle, 1, []) == "-"

@@ -13,9 +13,9 @@ INSERT INTO user_classes(user_class_id, user_class_name, is_admin, is_anonymous)
   (1,'admin','Y','N'),
   (2,'anonymous','N','Y'),
   (3,'user','N','N');
-INSERT INTO users(user_id, user_name, password, user_class_id) VALUES
-  (1,'Admin','',1),
-  (2,'Anonymous','',2);
+INSERT INTO users(user_id, user_name, password, user_class_id, show_ratings) VALUES
+  (1,'Admin','',1,''),
+  (2,'Anonymous','',2,'1;2;3');
 INSERT INTO ratings(rating_id, orig_code, description) VALUES
   (1,'u','unrated'),
   (2,'s','safe'),

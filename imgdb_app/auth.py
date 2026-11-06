@@ -76,10 +76,21 @@ def rating_allowed(show_ratings: str | None, rating_id: int | None) -> bool:
     return effective_rating_id(rating_id) in allowed
 
 
-def format_show_ratings(rating_ids: list[int]) -> str:
+def format_show_ratings(
+    rating_ids: list[int],
+    *,
+    all_ids: set[int] | None = None,
+) -> str:
+    """Serialize a visibility list for ``users.show_ratings``.
+
+    Empty selection → ``-`` (see nothing). Selecting every known rating id
+    → blank string (unrestricted, same as Admin's seeded default).
+    """
     ids = sorted({int(i) for i in rating_ids})
     if not ids:
         return "-"
+    if all_ids is not None and set(ids) == {int(i) for i in all_ids}:
+        return ""
     return ";".join(str(i) for i in ids)
 
 
@@ -99,7 +110,8 @@ def list_ratings(bottle: Bottle) -> list[tuple[int, str]]:
 
 
 def save_show_ratings(bottle: Bottle, user_id: int, rating_ids: list[int]) -> str:
-    text = format_show_ratings(rating_ids)
+    all_ids = {rid for rid, _label in list_ratings(bottle)}
+    text = format_show_ratings(rating_ids, all_ids=all_ids or None)
     bottle.conn.execute(
         "UPDATE users SET show_ratings=? WHERE user_id=?",
         (text, user_id),

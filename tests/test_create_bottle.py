@@ -36,6 +36,12 @@ def test_create_bottle_bootstraps_layout(tmp_path: Path):
     assert bottle.conn.execute("SELECT user_name FROM users WHERE user_id=1").fetchone()[
         0
     ] == "Admin"
+    assert (
+        bottle.conn.execute(
+            "SELECT show_ratings FROM users WHERE user_name='Admin'"
+        ).fetchone()[0]
+        == ""
+    )
     assert bottle.conn.execute("SELECT COUNT(*) FROM ratings").fetchone()[0] == 5
     bottle.close()
 
