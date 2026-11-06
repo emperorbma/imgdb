@@ -1787,7 +1787,12 @@ class UserSettingsDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(f"User settings — {user.name}")
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Visible ratings. A saved empty list hides every rated image."))
+        layout.addWidget(
+            QLabel(
+                "Visible ratings. Check all (or leave as Admin default) to show "
+                "everything. Uncheck all to hide every rated image."
+            )
+        )
         self.boxes: list[QCheckBox] = []
         allowed = parse_show_ratings(user.show_ratings)
         rows = list_ratings(bottle)
