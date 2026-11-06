@@ -29,6 +29,19 @@ def list_tables(bottle: Bottle) -> list[str]:
     return [str(row[0]) for row in rows]
 
 
+def quote_ident(name: str) -> str:
+    """Quote a SQLite identifier; reject empty / control characters."""
+    name = name.strip()
+    if not name or any(ch in name for ch in ("\x00", "\n", "\r")):
+        raise ValueError(f"bad identifier: {name!r}")
+    return '"' + name.replace('"', '""') + '"'
+
+
+def default_select_sql(table: str, limit: int = 100) -> str:
+    """Default browse query when a table is chosen in Query Util."""
+    return f"SELECT * FROM {quote_ident(table)} LIMIT {int(limit)}"
+
+
 def run_sql(bottle: Bottle, sql: str, limit: int = DISPLAY_LIMIT) -> SqlResult:
     text = sql.strip().rstrip(";").strip()
     if not text:

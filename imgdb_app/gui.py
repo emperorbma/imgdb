@@ -72,7 +72,7 @@ from .import_folder import (
     suggest_segment_checks,
 )
 from .transfer import MissingTags, plan_transfer, transfer_image
-from .query import list_tables, run_sql
+from .query import default_select_sql, list_tables, run_sql
 from .nav import (
     PAGE_SIZE,
     clamp_page,
@@ -1781,29 +1781,54 @@ class Main(QMainWindow):
 
 
 class UserSettingsDialog(QDialog):
-    """Which rating ids this account may see. Blank stored value means all."""
+    """Edit window for the logged-in user's rating visibility."""
 
     def __init__(self, bottle: Bottle, user: User, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(f"User settings — {user.name}")
+        self.setWindowTitle("User Settings")
+        self.resize(420, 360)
         layout = QVBoxLayout(self)
-        layout.addWidget(
-            QLabel(
-                "Visible ratings. Check all (or leave as Admin default) to show "
-                "everything. Uncheck all to hide every rated image."
-            )
+
+        head = QLabel(f"<b>{user.name}</b>")
+        layout.addWidget(head)
+        role = "Admin" if user.is_admin else "User"
+        stored = user.show_ratings if user.show_ratings else "(blank — show everything)"
+        if user.show_ratings == "-":
+            stored = "(none — hide all rated images)"
+        meta = QLabel(f"{role} · current show_ratings: {stored}")
+        meta.setWordWrap(True)
+        meta.setStyleSheet("color: gray;")
+        layout.addWidget(meta)
+
+        layout.addWidget(QLabel("Visible ratings"))
+        hint = QLabel(
+            "Check the ratings this account may see. "
+            "Check all to show everything (saved as blank). "
+            "Uncheck all to hide every rated image."
         )
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+
         self.boxes: list[QCheckBox] = []
         allowed = parse_show_ratings(user.show_ratings)
         rows = list_ratings(bottle)
+        box_host = QWidget()
+        box_l = QVBoxLayout(box_host)
+        box_l.setContentsMargins(8, 4, 8, 4)
         if not rows:
-            layout.addWidget(QLabel("This bottle has no rows in ratings."))
+            box_l.addWidget(QLabel("This bottle has no rows in ratings."))
         for rid, label in rows:
-            box = QCheckBox(f"{label}")
+            box = QCheckBox(label)
             box.setChecked(allowed is None or rid in allowed)
             box.setProperty("rating_id", rid)
             self.boxes.append(box)
-            layout.addWidget(box)
+            box_l.addWidget(box)
+        box_l.addStretch(1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(box_host)
+        layout.addWidget(scroll, 1)
+
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -1820,17 +1845,20 @@ class QueryDialog(QDialog):
         self.setWindowTitle("Query")
         self.resize(860, 520)
         layout = QVBoxLayout(self)
+        layout.addWidget(
+            QLabel("Click a table to load SELECT * FROM … and run it.")
+        )
         split = QSplitter(Qt.Horizontal)
         self.tables = QListWidget()
         for name in list_tables(bottle):
             self.tables.addItem(name)
-        self.tables.itemClicked.connect(self._insert_table)
+        self.tables.itemClicked.connect(self._load_table)
         split.addWidget(self.tables)
         right = QWidget()
         right_l = QVBoxLayout(right)
         right_l.setContentsMargins(0, 0, 0, 0)
         self.sql = QTextEdit()
-        self.sql.setPlaceholderText("SELECT image_id, rating_id FROM images LIMIT 20")
+        self.sql.setPlaceholderText("SELECT * FROM images LIMIT 100")
         self.sql.setMaximumHeight(140)
         right_l.addWidget(self.sql)
         run = QPushButton("Run")
@@ -1845,8 +1873,9 @@ class QueryDialog(QDialog):
         split.setStretchFactor(1, 1)
         layout.addWidget(split)
 
-    def _insert_table(self, item: QListWidgetItem) -> None:
-        self.sql.insertPlainText(item.text())
+    def _load_table(self, item: QListWidgetItem) -> None:
+        self.sql.setPlainText(default_select_sql(item.text()))
+        self._run()
 
     def _run(self) -> None:
         try:
@@ -1860,11 +1889,15 @@ class QueryDialog(QDialog):
         self.grid.setRowCount(len(result.rows))
         for r, row in enumerate(result.rows):
             for c, value in enumerate(row):
-                self.grid.setItem(r, c, QTableWidgetItem("" if value is None else str(value)))
+                self.grid.setItem(
+                    r, c, QTableWidgetItem("" if value is None else str(value))
+                )
         if result.changed:
             self.status.setText(f"{result.rowcount} rows changed")
         elif result.truncated:
-            self.status.setText(f"{result.rowcount} rows shown (stopped at the display limit)")
+            self.status.setText(
+                f"{result.rowcount} rows shown (stopped at the display limit)"
+            )
         else:
             self.status.setText(f"{result.rowcount} rows")
 
