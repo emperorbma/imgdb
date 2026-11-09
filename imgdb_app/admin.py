@@ -92,6 +92,138 @@ def _alias_target(bottle: Bottle, name: str) -> int | None:
     return int(row[0]) if row else None
 
 
+def list_tag_categories(bottle: Bottle) -> list[dict]:
+    """Categories for the tag editor: id, singular label, color."""
+    rows = bottle.conn.execute(
+        """
+        SELECT category_id, display_singular, display_plural, orig_id, color
+        FROM tag_categories
+        ORDER BY category_id
+        """
+    ).fetchall()
+    return [
+        {
+            "category_id": int(r["category_id"]),
+            "name": str(r["display_singular"] or r["orig_id"] or r["category_id"]),
+            "plural": str(r["display_plural"] or ""),
+            "color": str(r["color"] or ""),
+        }
+        for r in rows
+    ]
+
+
+def list_tags(bottle: Bottle, query: str = "") -> list[dict]:
+    """Tags with category labels and aliases; optional name/alias filter."""
+    q = query.strip().lower()
+    sql = """
+        SELECT t.tag_id, t.tag_name, t.count, t.category_id, t.rating_id,
+               c.display_singular, c.color
+        FROM tags t
+        LEFT JOIN tag_categories c ON c.category_id = t.category_id
+    """
+    params: list = []
+    if q:
+        sql += """
+            WHERE t.tag_name LIKE ?
+               OR t.tag_id IN (
+                    SELECT tag_id FROM tag_aliases WHERE lower(alias) LIKE ?
+               )
+        """
+        params.extend([f"%{q}%", f"%{q}%"])
+    sql += " ORDER BY t.tag_name"
+    rows = bottle.conn.execute(sql, params).fetchall()
+    alias_map: dict[int, list[str]] = {}
+    for ar in bottle.conn.execute(
+        "SELECT tag_id, alias FROM tag_aliases ORDER BY alias"
+    ):
+        alias_map.setdefault(int(ar["tag_id"]), []).append(str(ar["alias"]))
+    return [
+        {
+            "tag_id": int(r["tag_id"]),
+            "tag_name": str(r["tag_name"]),
+            "count": int(r["count"] or 0),
+            "category_id": int(r["category_id"] or 0),
+            "rating_id": int(r["rating_id"] or 1),
+            "category_name": str(
+                r["display_singular"] or r["category_id"] or ""
+            ),
+            "color": str(r["color"] or ""),
+            "aliases": list(alias_map.get(int(r["tag_id"]), [])),
+        }
+        for r in rows
+    ]
+
+
+def set_tag_category(bottle: Bottle, tag_id: int, category_id: int) -> None:
+    row = bottle.conn.execute(
+        "SELECT 1 FROM tags WHERE tag_id=?", (int(tag_id),)
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"tag_id {tag_id} not found")
+    cat = bottle.conn.execute(
+        "SELECT 1 FROM tag_categories WHERE category_id=?", (int(category_id),)
+    ).fetchone()
+    if cat is None:
+        raise ValueError(f"category_id {category_id} not found")
+    bottle.conn.execute(
+        "UPDATE tags SET category_id=? WHERE tag_id=?",
+        (int(category_id), int(tag_id)),
+    )
+    bottle.conn.commit()
+
+
+def update_tag(
+    bottle: Bottle,
+    tag_id: int,
+    *,
+    name: str | None = None,
+    category_id: int | None = None,
+) -> dict:
+    """Save tag editor fields. Renames via ``rename_tag`` when the name changes."""
+    row = bottle.conn.execute(
+        "SELECT tag_id, tag_name, category_id FROM tags WHERE tag_id=?",
+        (int(tag_id),),
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"tag_id {tag_id} not found")
+    old_name = str(row["tag_name"])
+    result = {
+        "tag_id": int(row["tag_id"]),
+        "old_name": old_name,
+        "new_name": old_name,
+        "merged": False,
+        "category_id": int(row["category_id"] or 0),
+    }
+    if name is not None:
+        new = name.strip().lower()
+        if new and new != old_name:
+            renamed = rename_tag(bottle, old_name, new)
+            result.update(
+                {
+                    "tag_id": renamed["tag_id"],
+                    "new_name": renamed["new_name"],
+                    "merged": renamed["merged"],
+                }
+            )
+            tag_id = renamed["tag_id"]
+    if category_id is not None:
+        # After a merge, category applies to the surviving tag.
+        alive = bottle.conn.execute(
+            "SELECT 1 FROM tags WHERE tag_id=?", (int(tag_id),)
+        ).fetchone()
+        if alive is None:
+            raise ValueError("tag was merged away; pick the survivor to set category")
+        set_tag_category(bottle, int(tag_id), int(category_id))
+        result["category_id"] = int(category_id)
+    else:
+        row2 = bottle.conn.execute(
+            "SELECT category_id FROM tags WHERE tag_id=?", (int(tag_id),)
+        ).fetchone()
+        if row2 is not None:
+            result["category_id"] = int(row2["category_id"] or 0)
+    return result
+
+
 def rename_tag(bottle: Bottle, old_name: str, new_name: str) -> dict:
     """Rename a tag, or merge into an existing tag / alias target.
 

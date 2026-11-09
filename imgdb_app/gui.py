@@ -41,8 +41,10 @@ from .admin import (
     backup_database,
     delete_alias,
     list_aliases,
+    list_tag_categories,
+    list_tags,
     recount_tags,
-    rename_tag,
+    update_tag,
     upsert_alias,
 )
 from .auth import (
@@ -1241,64 +1243,200 @@ class AliasesDialog(QDialog):
         self._reload()
 
 
-class RenameTagDialog(QDialog):
-    """Admin edit window: rename a tag, or merge into an existing name."""
+class TagEditorDialog(QDialog):
+    """Admin tag editor: name, category, and aliases."""
 
     def __init__(self, bottle: Bottle, parent=None):
         super().__init__(parent)
         self.bottle = bottle
-        self.setWindowTitle("Rename Tag")
-        self.resize(420, 200)
+        self._selected_id: int | None = None
+        self._filling = False
+        self.setWindowTitle("Edit Tags")
+        self.resize(820, 520)
         layout = QVBoxLayout(self)
         layout.addWidget(
             QLabel(
-                "Rename a canonical tag. If the new name already exists "
-                "(or is an alias), images are merged onto that tag."
+                "Select a tag to edit its name and category. "
+                "Renaming onto an existing tag or alias merges images. "
+                "Aliases for the selected tag are listed below."
             )
         )
-        form = QVBoxLayout()
-        self.old_edit = QLineEdit()
-        self.old_edit.setPlaceholderText("current tag name")
-        self.new_edit = QLineEdit()
-        self.new_edit.setPlaceholderText("new tag name")
-        self.new_edit.returnPressed.connect(self._rename)
-        form.addWidget(QLabel("From"))
-        form.addWidget(self.old_edit)
-        form.addWidget(QLabel("To"))
-        form.addWidget(self.new_edit)
-        layout.addLayout(form)
+
+        self.filter_edit = QLineEdit()
+        self.filter_edit.setPlaceholderText("filter by tag or alias…")
+        self.filter_edit.textChanged.connect(self._reload_table)
+        layout.addWidget(self.filter_edit)
+
+        split = QSplitter(Qt.Horizontal)
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(
+            ["tag", "category", "count", "aliases"]
+        )
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SingleSelection)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.itemSelectionChanged.connect(self._selection_changed)
+        split.addWidget(self.table)
+
+        right = QWidget()
+        right_l = QVBoxLayout(right)
+        right_l.setContentsMargins(0, 0, 0, 0)
+        right_l.addWidget(QLabel("Name"))
+        self.name_edit = QLineEdit()
+        right_l.addWidget(self.name_edit)
+        right_l.addWidget(QLabel("Category"))
+        self.category = QComboBox()
+        for cat in list_tag_categories(bottle):
+            self.category.addItem(cat["name"], cat["category_id"])
+        right_l.addWidget(self.category)
+        save = QPushButton("Save name / category")
+        save.clicked.connect(self._save)
+        right_l.addWidget(save)
+
+        right_l.addWidget(QLabel("Aliases"))
+        self.alias_list = QListWidget()
+        right_l.addWidget(self.alias_list, 1)
+        alias_row = QHBoxLayout()
+        self.alias_edit = QLineEdit()
+        self.alias_edit.setPlaceholderText("new alias")
+        self.alias_edit.returnPressed.connect(self._add_alias)
+        add_alias = QPushButton("Add")
+        add_alias.clicked.connect(self._add_alias)
+        del_alias = QPushButton("Remove")
+        del_alias.clicked.connect(self._remove_alias)
+        alias_row.addWidget(self.alias_edit, 1)
+        alias_row.addWidget(add_alias)
+        alias_row.addWidget(del_alias)
+        right_l.addLayout(alias_row)
+
         self.status = QLabel("")
         self.status.setWordWrap(True)
-        layout.addWidget(self.status)
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Close)
-        buttons.button(QDialogButtonBox.Ok).setText("Rename")
-        buttons.accepted.connect(self._rename)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-        self.old_edit.setFocus()
+        right_l.addWidget(self.status)
+        close = QDialogButtonBox(QDialogButtonBox.Close)
+        close.rejected.connect(self.reject)
+        right_l.addWidget(close)
+        split.addWidget(right)
+        split.setStretchFactor(0, 3)
+        split.setStretchFactor(1, 2)
+        layout.addWidget(split, 1)
+        self._reload_table()
 
-    def _rename(self):
+    def _reload_table(self) -> None:
+        keep = self._selected_id
+        rows = list_tags(self.bottle, self.filter_edit.text())
+        self.table.setRowCount(len(rows))
+        select_row = -1
+        for i, tag in enumerate(rows):
+            self.table.setItem(i, 0, QTableWidgetItem(tag["tag_name"]))
+            self.table.setItem(i, 1, QTableWidgetItem(tag["category_name"]))
+            count_item = QTableWidgetItem(str(tag["count"]))
+            count_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            self.table.setItem(i, 2, count_item)
+            self.table.setItem(
+                i, 3, QTableWidgetItem(", ".join(tag["aliases"]))
+            )
+            self.table.item(i, 0).setData(Qt.UserRole, tag)
+            if keep is not None and tag["tag_id"] == keep:
+                select_row = i
+        if select_row >= 0:
+            self.table.selectRow(select_row)
+        elif rows:
+            self.table.selectRow(0)
+        else:
+            self._clear_editor()
+
+    def _clear_editor(self) -> None:
+        self._filling = True
+        self._selected_id = None
+        self.name_edit.clear()
+        self.alias_list.clear()
+        self.alias_edit.clear()
+        self._filling = False
+
+    def _selection_changed(self) -> None:
+        items = self.table.selectedItems()
+        if not items:
+            self._clear_editor()
+            return
+        row = items[0].row()
+        head = self.table.item(row, 0)
+        if head is None:
+            self._clear_editor()
+            return
+        tag = head.data(Qt.UserRole)
+        if not isinstance(tag, dict):
+            self._clear_editor()
+            return
+        self._filling = True
+        self._selected_id = int(tag["tag_id"])
+        self.name_edit.setText(tag["tag_name"])
+        idx = self.category.findData(int(tag["category_id"]))
+        self.category.setCurrentIndex(idx if idx >= 0 else 0)
+        self.alias_list.clear()
+        for alias in tag.get("aliases") or []:
+            self.alias_list.addItem(alias)
+        self._filling = False
+
+    def _current_tag_name(self) -> str:
+        return self.name_edit.text().strip().lower()
+
+    def _save(self) -> None:
+        if self._selected_id is None:
+            return
+        cat_id = self.category.currentData()
         try:
-            result = rename_tag(
-                self.bottle, self.old_edit.text(), self.new_edit.text()
+            result = update_tag(
+                self.bottle,
+                self._selected_id,
+                name=self.name_edit.text(),
+                category_id=int(cat_id) if cat_id is not None else None,
             )
         except Exception as exc:
             QMessageBox.warning(self, "imgdb", str(exc))
             return
+        self._selected_id = int(result["tag_id"])
         if result["merged"]:
-            msg = (
-                f"Merged {result['old_name']!r} into {result['new_name']!r} "
-                f"(tag_id {result['tag_id']})."
+            self.status.setText(
+                f"Merged {result['old_name']!r} into {result['new_name']!r}."
+            )
+        elif result["new_name"] != result["old_name"]:
+            self.status.setText(
+                f"Renamed {result['old_name']!r} → {result['new_name']!r}."
             )
         else:
-            msg = (
-                f"Renamed {result['old_name']!r} → {result['new_name']!r} "
-                f"(tag_id {result['tag_id']})."
-            )
-        self.status.setText(msg)
-        self.old_edit.setText(result["new_name"])
-        self.new_edit.clear()
-        self.new_edit.setFocus()
+            self.status.setText(f"Saved {result['new_name']!r}.")
+        self._reload_table()
+
+    def _add_alias(self) -> None:
+        if self._selected_id is None:
+            return
+        name = self._current_tag_name()
+        alias = self.alias_edit.text().strip()
+        if not name or not alias:
+            return
+        try:
+            upsert_alias(self.bottle, alias, name)
+        except Exception as exc:
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        self.alias_edit.clear()
+        self.status.setText(f"Added alias {alias.strip().lower()!r}.")
+        self._reload_table()
+
+    def _remove_alias(self) -> None:
+        item = self.alias_list.currentItem()
+        if item is None:
+            return
+        alias = item.text()
+        try:
+            delete_alias(self.bottle, alias)
+        except Exception as exc:
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        self.status.setText(f"Removed alias {alias!r}.")
+        self._reload_table()
 
 
 class ImportFolderDialog(QDialog):
@@ -1516,7 +1654,7 @@ class Main(QMainWindow):
         self.admin_menu = self.menuBar().addMenu("&Admin")
         self.admin_menu.addAction("Backup Database", self._backup)
         self.admin_menu.addAction("Edit Aliases", self._aliases)
-        self.admin_menu.addAction("Rename Tag…", self._rename_tag)
+        self.admin_menu.addAction("Edit Tags…", self._edit_tags)
         self.admin_menu.addAction("Recount Tags", self._recount)
         self.admin_menu.addAction("Query…", self._query)
         self.admin_menu.menuAction().setVisible(user.is_admin)
@@ -1610,8 +1748,8 @@ class Main(QMainWindow):
     def _aliases(self):
         AliasesDialog(self.bottle, self).exec_()
 
-    def _rename_tag(self):
-        RenameTagDialog(self.bottle, self).exec_()
+    def _edit_tags(self):
+        TagEditorDialog(self.bottle, self).exec_()
         self.run_search()
         if self.viewer.rec is not None:
             self.viewer._fill_tags()

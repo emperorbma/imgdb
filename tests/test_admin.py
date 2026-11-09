@@ -4,8 +4,11 @@ from imgdb_app.admin import (
     backup_database,
     delete_alias,
     list_aliases,
+    list_tag_categories,
+    list_tags,
     recount_tags,
     rename_tag,
+    update_tag,
     upsert_alias,
 )
 from imgdb_app.search import resolve_tag_ids, save_image_tags, search_images, tags_for_image
@@ -102,3 +105,41 @@ def test_rename_tag_into_alias_target(dummy_bottle):
     assert result["merged"] is True
     names = [t[3] for t in tags_for_image(dummy_bottle, other_id)]
     assert names == ["canonical"]
+
+
+def test_list_tags_includes_aliases_and_filter(dummy_bottle):
+    iid = dummy_bottle.conn.execute(
+        "SELECT image_id FROM images LIMIT 1"
+    ).fetchone()[0]
+    save_image_tags(dummy_bottle, iid, "fox_girl")
+    upsert_alias(dummy_bottle, "kitsune", "fox_girl")
+    rows = list_tags(dummy_bottle)
+    fox = next(r for r in rows if r["tag_name"] == "fox_girl")
+    assert fox["aliases"] == ["kitsune"]
+    assert fox["category_name"]
+    filtered = list_tags(dummy_bottle, "kitsune")
+    assert [r["tag_name"] for r in filtered] == ["fox_girl"]
+
+
+def test_update_tag_sets_category(dummy_bottle):
+    iid = dummy_bottle.conn.execute(
+        "SELECT image_id FROM images LIMIT 1"
+    ).fetchone()[0]
+    save_image_tags(dummy_bottle, iid, "solo")
+    cats = list_tag_categories(dummy_bottle)
+    assert cats
+    dummy_bottle.conn.execute(
+        """
+        INSERT INTO tag_categories(
+            category_id, display_singular, display_plural, orig_id, color
+        ) VALUES (2, 'Character', 'Characters', 'character', '#00ccff')
+        """
+    )
+    dummy_bottle.conn.commit()
+    tid = dummy_bottle.conn.execute(
+        "SELECT tag_id FROM tags WHERE tag_name='solo'"
+    ).fetchone()[0]
+    result = update_tag(dummy_bottle, tid, category_id=2)
+    assert result["category_id"] == 2
+    row = next(r for r in list_tags(dummy_bottle) if r["tag_id"] == tid)
+    assert row["category_name"] == "Character"
