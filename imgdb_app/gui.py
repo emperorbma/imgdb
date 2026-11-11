@@ -453,7 +453,7 @@ class VideoHost(QWidget):
         bar_l.setContentsMargins(8, 4, 8, 4)
         bar_l.setSpacing(8)
 
-        self.play_btn = QPushButton("Pause")
+        self.play_btn = QPushButton("Play")
         self.play_btn.setToolTip("Play / Pause (Space)")
         self.play_btn.clicked.connect(self.toggle_pause)
         bar_l.addWidget(self.play_btn)
@@ -490,7 +490,7 @@ class VideoHost(QWidget):
         self.player.positionChanged.connect(self._position_changed)
         self.player.durationChanged.connect(self._duration_changed)
         self.player.stateChanged.connect(self._state_changed)
-        self.player.play()
+        # Wait for Play / Space — do not autoplay video (gifs still autoplay).
         self.setMinimumHeight(120)
         self.setFocusPolicy(Qt.StrongFocus)
 

@@ -274,11 +274,12 @@ def test_video_overlay_controls(qapp, tmp_path):
     host.resize(640, 360)
     host.show()
     _pump(qapp)
-    assert host.play_btn.text() in ("Play", "Pause")
+    assert host.play_btn.text() == "Play"
     assert host.seek.minimum() == 0
     assert host.volume.value() == 80
     host.toggle_pause()
     _pump(qapp)
+    assert host.play_btn.text() in ("Play", "Pause")
     host.stop()
     host.close()
     _pump(qapp)
