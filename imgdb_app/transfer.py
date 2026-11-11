@@ -83,10 +83,8 @@ def _category_id_for_new_tag(dest: Bottle, src_row: dict) -> int:
         ).fetchone()
         if row:
             return int(row[0])
-    row = dest.conn.execute(
-        "SELECT category_id FROM tag_categories ORDER BY category_id LIMIT 1"
-    ).fetchone()
-    return int(row[0]) if row else 1
+    # No matching category on dest — leave uncategorized (editor "(none)").
+    return 0
 
 
 def _ensure_dest_tag(dest: Bottle, src_row: dict) -> tuple[int, bool]:

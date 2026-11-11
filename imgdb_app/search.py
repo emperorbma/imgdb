@@ -106,11 +106,9 @@ def tags_for_image(bottle: Bottle, image_id: int) -> list[tuple[int, str, str, s
     ]
 
 
-def _default_category_id(bottle: Bottle) -> int:
-    row = bottle.conn.execute(
-        "SELECT category_id FROM tag_categories ORDER BY category_id LIMIT 1"
-    ).fetchone()
-    return int(row[0]) if row else 1
+def _default_category_id(_bottle: Bottle) -> int:
+    """New tags start uncategorized (same as tag editor ``(none)``)."""
+    return 0
 
 
 def get_or_create_tag_id(bottle: Bottle, name: str) -> int:

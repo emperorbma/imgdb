@@ -8,6 +8,13 @@ def test_save_tags_roundtrip_on_dummy(dummy_bottle):
     save_image_tags(dummy_bottle, iid, "alpha beta")
     names = [t[3] for t in tags_for_image(dummy_bottle, iid)]
     assert names == ["alpha", "beta"]
+    cats = {
+        row[0]: row[1]
+        for row in dummy_bottle.conn.execute(
+            "SELECT tag_name, category_id FROM tags WHERE tag_name IN ('alpha','beta')"
+        )
+    }
+    assert cats == {"alpha": 0, "beta": 0}
     save_image_tags(dummy_bottle, iid, "beta")
     names = [t[3] for t in tags_for_image(dummy_bottle, iid)]
     assert names == ["beta"]
