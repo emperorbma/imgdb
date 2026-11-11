@@ -2,10 +2,12 @@ import sqlite3
 
 from imgdb_app.admin import (
     add_rating,
+    add_tag_category,
     backup_database,
     create_user,
     delete_alias,
     delete_rating,
+    delete_tag_category,
     list_aliases,
     list_ratings_detail,
     list_tag_categories,
@@ -16,6 +18,7 @@ from imgdb_app.admin import (
     rename_tag,
     update_rating,
     update_tag,
+    update_tag_category,
     update_user,
     upsert_alias,
 )
@@ -187,6 +190,42 @@ def test_ratings_editor_update_add_delete(dummy_bottle):
     assert (
         dummy_bottle.conn.execute(
             "SELECT 1 FROM ratings WHERE rating_id=?", (added["rating_id"],)
+        ).fetchone()
+        is None
+    )
+
+
+def test_category_editor_update_add_delete(dummy_bottle):
+    cats = list_tag_categories(dummy_bottle)
+    assert any(c["category_id"] == 1 for c in cats)
+    updated = update_tag_category(
+        dummy_bottle, 1, singular="Artist", plural="Artists", color="#ffcc00"
+    )
+    assert updated["color"] == "#ffcc00"
+    added = add_tag_category(
+        dummy_bottle,
+        singular="Character",
+        plural="Characters",
+        orig_id="character",
+        color="#00ccff",
+    )
+    assert added["category_id"] >= 2
+    iid = dummy_bottle.conn.execute(
+        "SELECT image_id FROM images LIMIT 1"
+    ).fetchone()[0]
+    save_image_tags(dummy_bottle, iid, "hero")
+    tid = dummy_bottle.conn.execute(
+        "SELECT tag_id FROM tags WHERE tag_name='hero'"
+    ).fetchone()[0]
+    update_tag(dummy_bottle, tid, category_id=added["category_id"])
+    deleted = delete_tag_category(dummy_bottle, added["category_id"])
+    assert deleted["tags_cleared"] == 1
+    row = next(r for r in list_tags(dummy_bottle) if r["tag_id"] == tid)
+    assert row["category_id"] == 0
+    assert (
+        dummy_bottle.conn.execute(
+            "SELECT 1 FROM tag_categories WHERE category_id=?",
+            (added["category_id"],),
         ).fetchone()
         is None
     )
