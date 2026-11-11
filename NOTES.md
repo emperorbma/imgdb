@@ -12,7 +12,7 @@ Python `imgdb` lives here.
 | `--base` / bottle | Yes (picker + `--base`) |
 | Tag search (AND, aliases) | Yes, one SQL query |
 | Search grid | Yes, thumbs (80 of hits), not 10 full originals |
-| Tag tree by category color; memo edit; Save; click tag → search | Yes |
+| Tag tree by category color; memo edit; Save; click tag → search | Yes (new tags category none/0) |
 | Left/right page search; First/Last/Goto page | Yes (10/page) |
 | Image First/Last/Next/Prior, Go to ID; pane scales to fit; Actual size is 1:1 | Yes |
 | Image View keyboard (←/→, Home/End, Ctrl+G go-to, Ctrl+F search) | Yes (viewer shortcuts; tests) |
