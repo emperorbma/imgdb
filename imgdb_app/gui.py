@@ -1498,6 +1498,8 @@ class TagEditorDialog(QDialog):
         self.table.setSelectionMode(QTableWidget.SingleSelection)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.itemSelectionChanged.connect(self._selection_changed)
+        # Clicking an already-selected lone filter hit must still load it.
+        self.table.itemClicked.connect(self._item_clicked)
         split.addWidget(self.table)
 
         right = QWidget()
@@ -1547,6 +1549,9 @@ class TagEditorDialog(QDialog):
     def _reload_table(self) -> None:
         keep = self._selected_id
         rows = list_tags(self.bottle, self.filter_edit.text())
+        # Drop selection first so selectRow always emits when the lone
+        # remaining row is still index 0 after a filter (Qt would no-op).
+        self.table.clearSelection()
         self.table.setRowCount(len(rows))
         select_row = -1
         for i, tag in enumerate(rows):
@@ -1567,6 +1572,10 @@ class TagEditorDialog(QDialog):
             self.table.selectRow(0)
         else:
             self._clear_editor()
+            return
+        # Always refresh the form from the visible selection; selection
+        # signals alone miss same-index filter shrinks and single-row clicks.
+        self._load_selected_row()
 
     def _clear_editor(self) -> None:
         self._filling = True
@@ -1576,7 +1585,13 @@ class TagEditorDialog(QDialog):
         self.alias_edit.clear()
         self._filling = False
 
+    def _item_clicked(self, _item: QTableWidgetItem) -> None:
+        self._load_selected_row()
+
     def _selection_changed(self) -> None:
+        self._load_selected_row()
+
+    def _load_selected_row(self) -> None:
         items = self.table.selectedItems()
         if not items:
             self._clear_editor()
