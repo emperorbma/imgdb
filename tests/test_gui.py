@@ -13,8 +13,9 @@ from PIL import Image
 
 from imgdb_app.auth import User
 from imgdb_app.files import add_image, get_image
-from imgdb_app.gui import Main, Viewer
+from imgdb_app.gui import Main, TagEditorDialog, Viewer
 from imgdb_app.nav import first_image_id
+from imgdb_app.search import save_image_tags
 
 
 @pytest.fixture(scope="module")
@@ -254,6 +255,30 @@ def test_viewer_zoom_resets_on_image_change(qapp, dummy_bottle):
     assert win.viewer._zoom == 1.0
     assert win.viewer.zoom_label.text() == "100%"
     win.close()
+    _pump(qapp)
+
+
+def test_tag_editor_filter_loads_lone_row(qapp, dummy_bottle):
+    """Filter shrink to one row must refresh the form (same index 0)."""
+    iid = dummy_bottle.conn.execute(
+        "SELECT image_id FROM images LIMIT 1"
+    ).fetchone()[0]
+    save_image_tags(dummy_bottle, iid, "alpha zebra")
+    dlg = TagEditorDialog(dummy_bottle)
+    dlg.show()
+    _pump(qapp)
+    dlg.filter_edit.setText("zebra")
+    _pump(qapp)
+    assert dlg.table.rowCount() == 1
+    assert dlg.name_edit.text() == "zebra"
+    assert dlg._selected_id is not None
+    # Clicking the already-selected lone row still keeps the editor in sync.
+    item = dlg.table.item(0, 0)
+    assert item is not None
+    dlg._item_clicked(item)
+    _pump(qapp)
+    assert dlg.name_edit.text() == "zebra"
+    dlg.close()
     _pump(qapp)
 
 
