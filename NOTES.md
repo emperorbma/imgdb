@@ -32,9 +32,11 @@ Python `imgdb` lives here.
 | Admin: Backup sqlite | Yes (`{base}/backup/imgdb.sqlite`) |
 | Admin: Edit Aliases | Yes |
 | Admin: Edit Tags (name, category, aliases; rename/merge) | Yes (Admin → Edit Tags…; tests) |
+| Admin: Edit Ratings (labels; add/delete with reassign) | Yes (Admin → Edit Ratings…; tests) |
+| Admin: Edit Users (name, password, class, show_ratings) | Yes (Admin → Edit Users…; tests) |
 | Admin: Recount Tags | Yes (one SQL UPDATE) |
 | Admin: Query Util (raw SQL grid) | Yes (table click → SELECT * LIMIT 100 + run; one statement) |
 | Scan `images/` for files not in sqlite (`AddMissingFilesFromDBDirs`) | **Commented out in Pascal too** |
-| Pools / `tag_implications` | Schema only, never a UI |
+| Pools / `tag_implications` | Not in ported schema; never had a UI in Pascal either |
 
 Daily path that still matters: **add/replace/export/transfer**, **next/prev in search and by id**, **aliases editor**, **backup**. Login is weaker on a private single-seat box. Query util is nice-to-have.

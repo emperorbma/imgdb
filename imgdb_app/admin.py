@@ -224,6 +224,277 @@ def update_tag(
     return result
 
 
+def list_ratings_detail(bottle: Bottle) -> list[dict]:
+    """Ratings rows with how many images currently use each id."""
+    rows = bottle.conn.execute(
+        """
+        SELECT r.rating_id, r.orig_code, r.description,
+               (
+                 SELECT COUNT(*) FROM images i
+                 WHERE CASE WHEN i.rating_id IS NULL OR i.rating_id = 0
+                            THEN 1 ELSE i.rating_id END = r.rating_id
+               ) AS image_count
+        FROM ratings r
+        ORDER BY r.rating_id
+        """
+    ).fetchall()
+    return [
+        {
+            "rating_id": int(r["rating_id"]),
+            "orig_code": str(r["orig_code"] or ""),
+            "description": str(r["description"] or ""),
+            "image_count": int(r["image_count"] or 0),
+        }
+        for r in rows
+    ]
+
+
+def update_rating(
+    bottle: Bottle,
+    rating_id: int,
+    *,
+    description: str | None = None,
+    orig_code: str | None = None,
+) -> dict:
+    row = bottle.conn.execute(
+        "SELECT rating_id, orig_code, description FROM ratings WHERE rating_id=?",
+        (int(rating_id),),
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"rating_id {rating_id} not found")
+    code = row["orig_code"] if orig_code is None else (orig_code.strip()[:1] or None)
+    desc = (
+        row["description"]
+        if description is None
+        else description.strip()
+    )
+    bottle.conn.execute(
+        "UPDATE ratings SET orig_code=?, description=? WHERE rating_id=?",
+        (code, desc, int(rating_id)),
+    )
+    bottle.conn.commit()
+    return {
+        "rating_id": int(rating_id),
+        "orig_code": str(code or ""),
+        "description": str(desc or ""),
+    }
+
+
+def add_rating(
+    bottle: Bottle,
+    *,
+    description: str,
+    orig_code: str = "",
+    rating_id: int | None = None,
+) -> dict:
+    desc = description.strip()
+    if not desc:
+        raise ValueError("description required")
+    code = (orig_code or "").strip()[:1] or None
+    if rating_id is None:
+        row = bottle.conn.execute(
+            "SELECT COALESCE(MAX(rating_id), 0) + 1 FROM ratings"
+        ).fetchone()
+        rating_id = int(row[0])
+    else:
+        rating_id = int(rating_id)
+        exists = bottle.conn.execute(
+            "SELECT 1 FROM ratings WHERE rating_id=?", (rating_id,)
+        ).fetchone()
+        if exists is not None:
+            raise ValueError(f"rating_id {rating_id} already exists")
+    bottle.conn.execute(
+        "INSERT INTO ratings(rating_id, orig_code, description) VALUES (?, ?, ?)",
+        (rating_id, code, desc),
+    )
+    bottle.conn.commit()
+    return {
+        "rating_id": rating_id,
+        "orig_code": str(code or ""),
+        "description": desc,
+    }
+
+
+def delete_rating(
+    bottle: Bottle, rating_id: int, *, reassign_to: int = 1
+) -> dict:
+    """Remove a ratings row; images using it are reassigned."""
+    rid = int(rating_id)
+    if rid == int(reassign_to):
+        raise ValueError("cannot delete a rating into itself")
+    row = bottle.conn.execute(
+        "SELECT 1 FROM ratings WHERE rating_id=?", (rid,)
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"rating_id {rid} not found")
+    target = bottle.conn.execute(
+        "SELECT 1 FROM ratings WHERE rating_id=?", (int(reassign_to),)
+    ).fetchone()
+    if target is None:
+        raise ValueError(f"reassign rating_id {reassign_to} not found")
+    # Treat legacy 0 as unrated (1) when matching the deleted id.
+    moved = bottle.conn.execute(
+        """
+        UPDATE images SET rating_id=?
+        WHERE CASE WHEN rating_id IS NULL OR rating_id = 0
+                   THEN 1 ELSE rating_id END = ?
+        """,
+        (int(reassign_to), rid),
+    ).rowcount
+    bottle.conn.execute(
+        "UPDATE tags SET rating_id=? WHERE rating_id=?",
+        (int(reassign_to), rid),
+    )
+    bottle.conn.execute("DELETE FROM ratings WHERE rating_id=?", (rid,))
+    bottle.conn.commit()
+    return {
+        "rating_id": rid,
+        "reassign_to": int(reassign_to),
+        "images_moved": int(moved or 0),
+    }
+
+
+def list_user_classes(bottle: Bottle) -> list[dict]:
+    rows = bottle.conn.execute(
+        """
+        SELECT user_class_id, user_class_name, is_admin, is_anonymous
+        FROM user_classes
+        ORDER BY user_class_id
+        """
+    ).fetchall()
+    return [
+        {
+            "user_class_id": int(r["user_class_id"]),
+            "name": str(r["user_class_name"]),
+            "is_admin": (r["is_admin"] or "N").upper() == "Y",
+            "is_anonymous": (r["is_anonymous"] or "N").upper() == "Y",
+        }
+        for r in rows
+    ]
+
+
+def list_users(bottle: Bottle) -> list[dict]:
+    rows = bottle.conn.execute(
+        """
+        SELECT u.user_id, u.user_name, u.password, u.user_class_id,
+               u.show_ratings, u.user_email,
+               c.user_class_name, c.is_admin, c.is_anonymous
+        FROM users u
+        LEFT JOIN user_classes c ON c.user_class_id = u.user_class_id
+        ORDER BY u.user_id
+        """
+    ).fetchall()
+    return [
+        {
+            "user_id": int(r["user_id"]),
+            "user_name": str(r["user_name"]),
+            "password": str(r["password"] or ""),
+            "user_class_id": int(r["user_class_id"] or 0),
+            "class_name": str(r["user_class_name"] or ""),
+            "is_admin": (r["is_admin"] or "N").upper() == "Y",
+            "is_anonymous": (r["is_anonymous"] or "N").upper() == "Y",
+            "show_ratings": str(r["show_ratings"] if r["show_ratings"] is not None else ""),
+            "user_email": str(r["user_email"] or ""),
+        }
+        for r in rows
+    ]
+
+
+def create_user(
+    bottle: Bottle,
+    name: str,
+    *,
+    password: str = "",
+    user_class_id: int = 3,
+    show_ratings: str = "1;2;3",
+) -> dict:
+    uname = name.strip()
+    if not uname:
+        raise ValueError("user name required")
+    exists = bottle.conn.execute(
+        "SELECT 1 FROM users WHERE user_name=?", (uname,)
+    ).fetchone()
+    if exists is not None:
+        raise ValueError(f"user {uname!r} already exists")
+    cls = bottle.conn.execute(
+        "SELECT 1 FROM user_classes WHERE user_class_id=?",
+        (int(user_class_id),),
+    ).fetchone()
+    if cls is None:
+        raise ValueError(f"user_class_id {user_class_id} not found")
+    cur = bottle.conn.execute(
+        """
+        INSERT INTO users(user_name, password, user_class_id, show_ratings)
+        VALUES (?, ?, ?, ?)
+        """,
+        (uname, password or "", int(user_class_id), show_ratings),
+    )
+    bottle.conn.commit()
+    return {
+        "user_id": int(cur.lastrowid),
+        "user_name": uname,
+        "user_class_id": int(user_class_id),
+        "show_ratings": show_ratings,
+    }
+
+
+def update_user(
+    bottle: Bottle,
+    user_id: int,
+    *,
+    name: str | None = None,
+    password: str | None = None,
+    user_class_id: int | None = None,
+    show_ratings: str | None = None,
+) -> dict:
+    row = bottle.conn.execute(
+        """
+        SELECT user_id, user_name, password, user_class_id, show_ratings
+        FROM users WHERE user_id=?
+        """,
+        (int(user_id),),
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"user_id {user_id} not found")
+    uname = row["user_name"] if name is None else name.strip()
+    if not uname:
+        raise ValueError("user name required")
+    if uname != row["user_name"]:
+        clash = bottle.conn.execute(
+            "SELECT 1 FROM users WHERE user_name=? AND user_id<>?",
+            (uname, int(user_id)),
+        ).fetchone()
+        if clash is not None:
+            raise ValueError(f"user {uname!r} already exists")
+    pwd = row["password"] if password is None else password
+    class_id = int(row["user_class_id"] or 0)
+    if user_class_id is not None:
+        class_id = int(user_class_id)
+        cls = bottle.conn.execute(
+            "SELECT 1 FROM user_classes WHERE user_class_id=?", (class_id,)
+        ).fetchone()
+        if cls is None:
+            raise ValueError(f"user_class_id {class_id} not found")
+    ratings = (
+        row["show_ratings"] if show_ratings is None else show_ratings
+    )
+    bottle.conn.execute(
+        """
+        UPDATE users
+        SET user_name=?, password=?, user_class_id=?, show_ratings=?
+        WHERE user_id=?
+        """,
+        (uname, pwd or "", class_id, ratings, int(user_id)),
+    )
+    bottle.conn.commit()
+    return {
+        "user_id": int(user_id),
+        "user_name": uname,
+        "user_class_id": class_id,
+        "show_ratings": str(ratings if ratings is not None else ""),
+    }
+
+
 def rename_tag(bottle: Bottle, old_name: str, new_name: str) -> dict:
     """Rename a tag, or merge into an existing tag / alias target.
 
