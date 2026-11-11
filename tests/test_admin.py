@@ -125,7 +125,8 @@ def test_list_tags_includes_aliases_and_filter(dummy_bottle):
     rows = list_tags(dummy_bottle)
     fox = next(r for r in rows if r["tag_name"] == "fox_girl")
     assert fox["aliases"] == ["kitsune"]
-    assert fox["category_name"]
+    assert fox["category_id"] == 0
+    assert fox["category_name"] == ""
     filtered = list_tags(dummy_bottle, "kitsune")
     assert [r["tag_name"] for r in filtered] == ["fox_girl"]
 
