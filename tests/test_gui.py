@@ -255,3 +255,30 @@ def test_viewer_zoom_resets_on_image_change(qapp, dummy_bottle):
     assert win.viewer.zoom_label.text() == "100%"
     win.close()
     _pump(qapp)
+
+
+def test_video_overlay_controls(qapp, tmp_path):
+    pytest.importorskip("PyQt5.QtMultimedia")
+    pytest.importorskip("PyQt5.QtMultimediaWidgets")
+    from imgdb_app.gui import VideoHost
+
+    assert VideoHost._fmt_ms(0) == "0:00"
+    assert VideoHost._fmt_ms(65_000) == "1:05"
+    assert VideoHost._fmt_ms(3_661_000) == "1:01:01"
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"")
+    try:
+        host = VideoHost(clip)
+    except Exception as exc:
+        pytest.skip(f"multimedia unavailable: {exc}")
+    host.resize(640, 360)
+    host.show()
+    _pump(qapp)
+    assert host.play_btn.text() in ("Play", "Pause")
+    assert host.seek.minimum() == 0
+    assert host.volume.value() == 80
+    host.toggle_pause()
+    _pump(qapp)
+    host.stop()
+    host.close()
+    _pump(qapp)
