@@ -93,23 +93,147 @@ def _alias_target(bottle: Bottle, name: str) -> int | None:
 
 
 def list_tag_categories(bottle: Bottle) -> list[dict]:
-    """Categories for the tag editor: id, singular label, color."""
+    """Categories for editors: id, labels, color, and tag counts."""
     rows = bottle.conn.execute(
         """
-        SELECT category_id, display_singular, display_plural, orig_id, color
-        FROM tag_categories
-        ORDER BY category_id
+        SELECT c.category_id, c.display_singular, c.display_plural,
+               c.orig_id, c.color,
+               (
+                 SELECT COUNT(*) FROM tags t
+                 WHERE t.category_id = c.category_id
+               ) AS tag_count
+        FROM tag_categories c
+        ORDER BY c.category_id
         """
     ).fetchall()
     return [
         {
             "category_id": int(r["category_id"]),
             "name": str(r["display_singular"] or r["orig_id"] or r["category_id"]),
+            "singular": str(r["display_singular"] or ""),
             "plural": str(r["display_plural"] or ""),
+            "orig_id": str(r["orig_id"] or ""),
             "color": str(r["color"] or ""),
+            "tag_count": int(r["tag_count"] or 0),
         }
         for r in rows
     ]
+
+
+def update_tag_category(
+    bottle: Bottle,
+    category_id: int,
+    *,
+    singular: str | None = None,
+    plural: str | None = None,
+    orig_id: str | None = None,
+    color: str | None = None,
+) -> dict:
+    row = bottle.conn.execute(
+        """
+        SELECT category_id, display_singular, display_plural, orig_id, color
+        FROM tag_categories WHERE category_id=?
+        """,
+        (int(category_id),),
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"category_id {category_id} not found")
+    sing = (
+        row["display_singular"]
+        if singular is None
+        else singular.strip()
+    )
+    plur = row["display_plural"] if plural is None else plural.strip()
+    orig = row["orig_id"] if orig_id is None else (orig_id.strip() or None)
+    col = row["color"] if color is None else (color.strip() or None)
+    if not (sing or orig):
+        raise ValueError("singular name or orig_id required")
+    bottle.conn.execute(
+        """
+        UPDATE tag_categories
+        SET display_singular=?, display_plural=?, orig_id=?, color=?
+        WHERE category_id=?
+        """,
+        (sing, plur, orig, col, int(category_id)),
+    )
+    bottle.conn.commit()
+    return {
+        "category_id": int(category_id),
+        "singular": str(sing or ""),
+        "plural": str(plur or ""),
+        "orig_id": str(orig or ""),
+        "color": str(col or ""),
+    }
+
+
+def add_tag_category(
+    bottle: Bottle,
+    *,
+    singular: str,
+    plural: str = "",
+    orig_id: str = "",
+    color: str = "",
+    category_id: int | None = None,
+) -> dict:
+    sing = singular.strip()
+    plur = plural.strip()
+    orig = orig_id.strip() or None
+    col = color.strip() or None
+    if not (sing or orig):
+        raise ValueError("singular name or orig_id required")
+    if category_id is None:
+        row = bottle.conn.execute(
+            "SELECT COALESCE(MAX(category_id), 0) + 1 FROM tag_categories"
+        ).fetchone()
+        category_id = int(row[0])
+    else:
+        category_id = int(category_id)
+        if category_id == 0:
+            raise ValueError("category_id 0 is reserved for uncategorized")
+        exists = bottle.conn.execute(
+            "SELECT 1 FROM tag_categories WHERE category_id=?", (category_id,)
+        ).fetchone()
+        if exists is not None:
+            raise ValueError(f"category_id {category_id} already exists")
+    bottle.conn.execute(
+        """
+        INSERT INTO tag_categories(
+            category_id, display_singular, display_plural, orig_id, color
+        ) VALUES (?, ?, ?, ?, ?)
+        """,
+        (category_id, sing or orig, plur, orig, col),
+    )
+    bottle.conn.commit()
+    return {
+        "category_id": category_id,
+        "singular": str(sing or orig or ""),
+        "plural": plur,
+        "orig_id": str(orig or ""),
+        "color": str(col or ""),
+    }
+
+
+def delete_tag_category(bottle: Bottle, category_id: int) -> dict:
+    """Remove a category; tags using it become uncategorized (0)."""
+    cid = int(category_id)
+    if cid == 0:
+        raise ValueError("cannot delete uncategorized (0)")
+    row = bottle.conn.execute(
+        "SELECT 1 FROM tag_categories WHERE category_id=?", (cid,)
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"category_id {cid} not found")
+    moved = bottle.conn.execute(
+        "UPDATE tags SET category_id=0 WHERE category_id=?", (cid,)
+    ).rowcount
+    bottle.conn.execute(
+        "DELETE FROM tag_categories WHERE category_id=?", (cid,)
+    )
+    bottle.conn.commit()
+    return {
+        "category_id": cid,
+        "tags_cleared": int(moved or 0),
+    }
 
 
 def list_tags(bottle: Bottle, query: str = "") -> list[dict]:

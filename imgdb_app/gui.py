@@ -10,6 +10,7 @@ from PyQt5.QtGui import QBrush, QColor, QIcon, QKeySequence, QMovie, QPixmap
 from PyQt5.QtWidgets import (
     QApplication,
     QCheckBox,
+    QColorDialog,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -40,10 +41,12 @@ from PyQt5.QtWidgets import (
 
 from .admin import (
     add_rating,
+    add_tag_category,
     backup_database,
     create_user,
     delete_alias,
     delete_rating,
+    delete_tag_category,
     list_aliases,
     list_ratings_detail,
     list_tag_categories,
@@ -53,6 +56,7 @@ from .admin import (
     recount_tags,
     update_rating,
     update_tag,
+    update_tag_category,
     update_user,
     upsert_alias,
 )
@@ -1658,6 +1662,225 @@ class TagEditorDialog(QDialog):
         self._reload_table()
 
 
+class CategoryEditorDialog(QDialog):
+    """Admin editor for tag_categories (labels and colors)."""
+
+    def __init__(self, bottle: Bottle, parent=None):
+        super().__init__(parent)
+        self.bottle = bottle
+        self._selected_id: int | None = None
+        self.setWindowTitle("Edit Categories")
+        self.resize(720, 440)
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            QLabel(
+                "Edit tag categories used in the tag tree and tag editor. "
+                "Deleting a category clears it on tags (uncategorized / none)."
+            )
+        )
+
+        split = QSplitter(Qt.Horizontal)
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(
+            ["id", "singular", "plural", "color", "tags"]
+        )
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SingleSelection)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.itemSelectionChanged.connect(self._selection_changed)
+        split.addWidget(self.table)
+
+        right = QWidget()
+        right_l = QVBoxLayout(right)
+        right_l.setContentsMargins(0, 0, 0, 0)
+        right_l.addWidget(QLabel("Singular"))
+        self.singular_edit = QLineEdit()
+        right_l.addWidget(self.singular_edit)
+        right_l.addWidget(QLabel("Plural"))
+        self.plural_edit = QLineEdit()
+        right_l.addWidget(self.plural_edit)
+        right_l.addWidget(QLabel("orig_id"))
+        self.orig_edit = QLineEdit()
+        self.orig_edit.setPlaceholderText("optional machine id")
+        right_l.addWidget(self.orig_edit)
+        right_l.addWidget(QLabel("Color"))
+        color_row = QHBoxLayout()
+        self.color_edit = QLineEdit()
+        self.color_edit.setPlaceholderText("#rrggbb")
+        self.color_edit.textChanged.connect(self._sync_color_swatch)
+        self.color_btn = QPushButton()
+        self.color_btn.setFixedSize(36, 28)
+        self.color_btn.setToolTip("Pick color…")
+        self.color_btn.clicked.connect(self._pick_color)
+        color_row.addWidget(self.color_edit, 1)
+        color_row.addWidget(self.color_btn)
+        right_l.addLayout(color_row)
+        self._sync_color_swatch(self.color_edit.text())
+        save = QPushButton("Save")
+        save.clicked.connect(self._save)
+        right_l.addWidget(save)
+        add = QPushButton("Add new category")
+        add.clicked.connect(self._add)
+        right_l.addWidget(add)
+        delete = QPushButton("Delete (clear tags → none)")
+        delete.clicked.connect(self._delete)
+        right_l.addWidget(delete)
+        right_l.addStretch(1)
+        self.status = QLabel("")
+        self.status.setWordWrap(True)
+        right_l.addWidget(self.status)
+        close = QDialogButtonBox(QDialogButtonBox.Close)
+        close.rejected.connect(self.reject)
+        right_l.addWidget(close)
+        split.addWidget(right)
+        split.setStretchFactor(0, 3)
+        split.setStretchFactor(1, 2)
+        layout.addWidget(split, 1)
+        self._reload_table()
+
+    def _parse_color(self, text: str) -> QColor:
+        raw = (text or "").strip()
+        if not raw:
+            return QColor()
+        color = QColor(raw)
+        if color.isValid():
+            return color
+        if not raw.startswith("#"):
+            color = QColor(f"#{raw}")
+        return color if color.isValid() else QColor()
+
+    def _sync_color_swatch(self, text: str = "") -> None:
+        color = self._parse_color(text if text else self.color_edit.text())
+        if color.isValid():
+            self.color_btn.setStyleSheet(
+                f"background-color: {color.name()}; border: 1px solid #444;"
+            )
+        else:
+            self.color_btn.setStyleSheet(
+                "background-color: #777; border: 1px solid #444;"
+            )
+
+    def _pick_color(self) -> None:
+        initial = self._parse_color(self.color_edit.text())
+        if not initial.isValid():
+            initial = QColor("#888888")
+        chosen = QColorDialog.getColor(initial, self, "Category color")
+        if not chosen.isValid():
+            return
+        self.color_edit.setText(chosen.name())
+
+    def _reload_table(self) -> None:
+        keep = self._selected_id
+        rows = list_tag_categories(self.bottle)
+        self.table.setRowCount(len(rows))
+        select_row = -1
+        for i, row in enumerate(rows):
+            id_item = QTableWidgetItem(str(row["category_id"]))
+            id_item.setData(Qt.UserRole, row)
+            if row["color"]:
+                id_item.setForeground(QBrush(QColor(row["color"])))
+            self.table.setItem(i, 0, id_item)
+            self.table.setItem(i, 1, QTableWidgetItem(row["singular"] or row["name"]))
+            self.table.setItem(i, 2, QTableWidgetItem(row["plural"]))
+            color_item = QTableWidgetItem(row["color"])
+            parsed = self._parse_color(row["color"])
+            if parsed.isValid():
+                color_item.setBackground(QBrush(parsed))
+            self.table.setItem(i, 3, color_item)
+            count_item = QTableWidgetItem(str(row["tag_count"]))
+            count_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            self.table.setItem(i, 4, count_item)
+            if keep is not None and row["category_id"] == keep:
+                select_row = i
+        if select_row >= 0:
+            self.table.selectRow(select_row)
+        elif rows:
+            self.table.selectRow(0)
+        else:
+            self._clear_editor()
+
+    def _clear_editor(self) -> None:
+        self._selected_id = None
+        self.singular_edit.clear()
+        self.plural_edit.clear()
+        self.orig_edit.clear()
+        self.color_edit.clear()
+        self._sync_color_swatch("")
+
+    def _selection_changed(self) -> None:
+        items = self.table.selectedItems()
+        if not items:
+            self._clear_editor()
+            return
+        head = self.table.item(items[0].row(), 0)
+        if head is None:
+            self._clear_editor()
+            return
+        row = head.data(Qt.UserRole)
+        if not isinstance(row, dict):
+            self._clear_editor()
+            return
+        self._selected_id = int(row["category_id"])
+        self.singular_edit.setText(row["singular"] or row["name"])
+        self.plural_edit.setText(row["plural"])
+        self.orig_edit.setText(row["orig_id"])
+        self.color_edit.setText(row["color"])
+        self._sync_color_swatch(row["color"])
+
+    def _save(self) -> None:
+        if self._selected_id is None:
+            return
+        try:
+            result = update_tag_category(
+                self.bottle,
+                self._selected_id,
+                singular=self.singular_edit.text(),
+                plural=self.plural_edit.text(),
+                orig_id=self.orig_edit.text(),
+                color=self.color_edit.text(),
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        self.status.setText(
+            f"Saved category {result['category_id']}: {result['singular']!r}."
+        )
+        self._reload_table()
+
+    def _add(self) -> None:
+        singular = self.singular_edit.text().strip() or "New category"
+        try:
+            result = add_tag_category(
+                self.bottle,
+                singular=singular,
+                plural=self.plural_edit.text(),
+                orig_id=self.orig_edit.text(),
+                color=self.color_edit.text(),
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        self._selected_id = int(result["category_id"])
+        self.status.setText(f"Added category {result['category_id']}.")
+        self._reload_table()
+
+    def _delete(self) -> None:
+        if self._selected_id is None:
+            return
+        try:
+            result = delete_tag_category(self.bottle, self._selected_id)
+        except Exception as exc:
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        self._selected_id = None
+        self.status.setText(
+            f"Deleted category {result['category_id']}; "
+            f"cleared {result['tags_cleared']} tag(s)."
+        )
+        self._reload_table()
+
+
 class RatingsEditorDialog(QDialog):
     """Admin editor for the canned ratings table."""
 
@@ -2223,6 +2446,7 @@ class Main(QMainWindow):
         editors = self.admin_menu.addMenu("Editors")
         editors.addAction("Aliases…", self._aliases)
         editors.addAction("Tags…", self._edit_tags)
+        editors.addAction("Categories…", self._edit_categories)
         editors.addAction("Ratings…", self._edit_ratings)
         editors.addAction("Users…", self._edit_users)
         admin_tools = self.admin_menu.addMenu("Tools")
@@ -2322,6 +2546,12 @@ class Main(QMainWindow):
 
     def _edit_tags(self):
         TagEditorDialog(self.bottle, self).exec_()
+        self.run_search()
+        if self.viewer.rec is not None:
+            self.viewer._fill_tags()
+
+    def _edit_categories(self):
+        CategoryEditorDialog(self.bottle, self).exec_()
         self.run_search()
         if self.viewer.rec is not None:
             self.viewer._fill_tags()
