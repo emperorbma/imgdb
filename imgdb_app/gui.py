@@ -38,17 +38,26 @@ from PyQt5.QtWidgets import (
 )
 
 from .admin import (
+    add_rating,
     backup_database,
+    create_user,
     delete_alias,
+    delete_rating,
     list_aliases,
+    list_ratings_detail,
     list_tag_categories,
     list_tags,
+    list_user_classes,
+    list_users,
     recount_tags,
+    update_rating,
     update_tag,
+    update_user,
     upsert_alias,
 )
 from .auth import (
     User,
+    format_show_ratings,
     list_ratings,
     login,
     effective_rating_id,
@@ -1439,6 +1448,349 @@ class TagEditorDialog(QDialog):
         self._reload_table()
 
 
+class RatingsEditorDialog(QDialog):
+    """Admin editor for the canned ratings table."""
+
+    def __init__(self, bottle: Bottle, parent=None):
+        super().__init__(parent)
+        self.bottle = bottle
+        self._selected_id: int | None = None
+        self.setWindowTitle("Edit Ratings")
+        self.resize(640, 420)
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            QLabel(
+                "Edit rating labels used by the viewer and User Settings. "
+                "Deleting a rating reassigns its images to Unrated (id 1)."
+            )
+        )
+
+        split = QSplitter(Qt.Horizontal)
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(
+            ["id", "code", "description", "images"]
+        )
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SingleSelection)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.itemSelectionChanged.connect(self._selection_changed)
+        split.addWidget(self.table)
+
+        right = QWidget()
+        right_l = QVBoxLayout(right)
+        right_l.setContentsMargins(0, 0, 0, 0)
+        right_l.addWidget(QLabel("Code (1 char)"))
+        self.code_edit = QLineEdit()
+        self.code_edit.setMaxLength(1)
+        right_l.addWidget(self.code_edit)
+        right_l.addWidget(QLabel("Description"))
+        self.desc_edit = QLineEdit()
+        right_l.addWidget(self.desc_edit)
+        save = QPushButton("Save")
+        save.clicked.connect(self._save)
+        right_l.addWidget(save)
+        add = QPushButton("Add new rating")
+        add.clicked.connect(self._add)
+        right_l.addWidget(add)
+        delete = QPushButton("Delete (reassign → 1)")
+        delete.clicked.connect(self._delete)
+        right_l.addWidget(delete)
+        right_l.addStretch(1)
+        self.status = QLabel("")
+        self.status.setWordWrap(True)
+        right_l.addWidget(self.status)
+        close = QDialogButtonBox(QDialogButtonBox.Close)
+        close.rejected.connect(self.reject)
+        right_l.addWidget(close)
+        split.addWidget(right)
+        split.setStretchFactor(0, 3)
+        split.setStretchFactor(1, 2)
+        layout.addWidget(split, 1)
+        self._reload_table()
+
+    def _reload_table(self) -> None:
+        keep = self._selected_id
+        rows = list_ratings_detail(self.bottle)
+        self.table.setRowCount(len(rows))
+        select_row = -1
+        for i, row in enumerate(rows):
+            id_item = QTableWidgetItem(str(row["rating_id"]))
+            id_item.setData(Qt.UserRole, row)
+            self.table.setItem(i, 0, id_item)
+            self.table.setItem(i, 1, QTableWidgetItem(row["orig_code"]))
+            self.table.setItem(i, 2, QTableWidgetItem(row["description"]))
+            count_item = QTableWidgetItem(str(row["image_count"]))
+            count_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            self.table.setItem(i, 3, count_item)
+            if keep is not None and row["rating_id"] == keep:
+                select_row = i
+        if select_row >= 0:
+            self.table.selectRow(select_row)
+        elif rows:
+            self.table.selectRow(0)
+        else:
+            self._clear_editor()
+
+    def _clear_editor(self) -> None:
+        self._selected_id = None
+        self.code_edit.clear()
+        self.desc_edit.clear()
+
+    def _selection_changed(self) -> None:
+        items = self.table.selectedItems()
+        if not items:
+            self._clear_editor()
+            return
+        head = self.table.item(items[0].row(), 0)
+        if head is None:
+            self._clear_editor()
+            return
+        row = head.data(Qt.UserRole)
+        if not isinstance(row, dict):
+            self._clear_editor()
+            return
+        self._selected_id = int(row["rating_id"])
+        self.code_edit.setText(row["orig_code"])
+        self.desc_edit.setText(row["description"])
+
+    def _save(self) -> None:
+        if self._selected_id is None:
+            return
+        try:
+            result = update_rating(
+                self.bottle,
+                self._selected_id,
+                description=self.desc_edit.text(),
+                orig_code=self.code_edit.text(),
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        self.status.setText(
+            f"Saved rating {result['rating_id']}: {result['description']!r}."
+        )
+        self._reload_table()
+
+    def _add(self) -> None:
+        desc = self.desc_edit.text().strip() or "new rating"
+        try:
+            result = add_rating(
+                self.bottle,
+                description=desc,
+                orig_code=self.code_edit.text(),
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        self._selected_id = int(result["rating_id"])
+        self.status.setText(f"Added rating {result['rating_id']}.")
+        self._reload_table()
+
+    def _delete(self) -> None:
+        if self._selected_id is None:
+            return
+        if self._selected_id == 1:
+            QMessageBox.warning(self, "imgdb", "Cannot delete Unrated (id 1).")
+            return
+        try:
+            result = delete_rating(self.bottle, self._selected_id, reassign_to=1)
+        except Exception as exc:
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        self._selected_id = 1
+        self.status.setText(
+            f"Deleted rating {result['rating_id']}; "
+            f"moved {result['images_moved']} image(s) to id 1."
+        )
+        self._reload_table()
+
+
+class UsersEditorDialog(QDialog):
+    """Admin editor for bottle users (name, password, class, ratings)."""
+
+    def __init__(self, bottle: Bottle, parent=None):
+        super().__init__(parent)
+        self.bottle = bottle
+        self._selected_id: int | None = None
+        self._rating_boxes: list[QCheckBox] = []
+        self.setWindowTitle("Edit Users")
+        self.resize(760, 480)
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            QLabel(
+                "Create and edit accounts for this bottle. "
+                "Passwords are stored plaintext (same as the Lazarus app). "
+                "Blank visible-ratings means unrestricted."
+            )
+        )
+
+        split = QSplitter(Qt.Horizontal)
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(
+            ["id", "name", "class", "show_ratings"]
+        )
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SingleSelection)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.itemSelectionChanged.connect(self._selection_changed)
+        split.addWidget(self.table)
+
+        right = QWidget()
+        right_l = QVBoxLayout(right)
+        right_l.setContentsMargins(0, 0, 0, 0)
+        right_l.addWidget(QLabel("Name"))
+        self.name_edit = QLineEdit()
+        right_l.addWidget(self.name_edit)
+        right_l.addWidget(QLabel("Password"))
+        self.password_edit = QLineEdit()
+        self.password_edit.setEchoMode(QLineEdit.Password)
+        right_l.addWidget(self.password_edit)
+        right_l.addWidget(QLabel("Class"))
+        self.class_combo = QComboBox()
+        for cls in list_user_classes(bottle):
+            self.class_combo.addItem(cls["name"], cls["user_class_id"])
+        right_l.addWidget(self.class_combo)
+
+        right_l.addWidget(QLabel("Visible ratings"))
+        ratings_box = QWidget()
+        ratings_l = QVBoxLayout(ratings_box)
+        ratings_l.setContentsMargins(0, 0, 0, 0)
+        for rid, label in list_ratings(bottle):
+            box = QCheckBox(f"{rid}: {label}")
+            box.setProperty("rating_id", rid)
+            self._rating_boxes.append(box)
+            ratings_l.addWidget(box)
+        if not self._rating_boxes:
+            ratings_l.addWidget(QLabel("No ratings rows in this bottle."))
+        right_l.addWidget(ratings_box)
+
+        save = QPushButton("Save user")
+        save.clicked.connect(self._save)
+        right_l.addWidget(save)
+        add = QPushButton("Add as new user")
+        add.clicked.connect(self._add)
+        right_l.addWidget(add)
+        right_l.addStretch(1)
+        self.status = QLabel("")
+        self.status.setWordWrap(True)
+        right_l.addWidget(self.status)
+        close = QDialogButtonBox(QDialogButtonBox.Close)
+        close.rejected.connect(self.reject)
+        right_l.addWidget(close)
+        split.addWidget(right)
+        split.setStretchFactor(0, 3)
+        split.setStretchFactor(1, 2)
+        layout.addWidget(split, 1)
+        self._reload_table()
+
+    def _chosen_rating_ids(self) -> list[int]:
+        return [
+            int(box.property("rating_id"))
+            for box in self._rating_boxes
+            if box.isChecked()
+        ]
+
+    def _set_rating_boxes(self, show_ratings: str) -> None:
+        allowed = parse_show_ratings(show_ratings)
+        for box in self._rating_boxes:
+            rid = int(box.property("rating_id"))
+            box.setChecked(allowed is None or rid in allowed)
+
+    def _show_ratings_text(self) -> str:
+        all_ids = {int(box.property("rating_id")) for box in self._rating_boxes}
+        return format_show_ratings(self._chosen_rating_ids(), all_ids=all_ids or None)
+
+    def _reload_table(self) -> None:
+        keep = self._selected_id
+        rows = list_users(self.bottle)
+        self.table.setRowCount(len(rows))
+        select_row = -1
+        for i, row in enumerate(rows):
+            id_item = QTableWidgetItem(str(row["user_id"]))
+            id_item.setData(Qt.UserRole, row)
+            self.table.setItem(i, 0, id_item)
+            self.table.setItem(i, 1, QTableWidgetItem(row["user_name"]))
+            self.table.setItem(i, 2, QTableWidgetItem(row["class_name"]))
+            shown = row["show_ratings"]
+            if shown == "":
+                shown = "(all)"
+            elif shown == "-":
+                shown = "(none)"
+            self.table.setItem(i, 3, QTableWidgetItem(shown))
+            if keep is not None and row["user_id"] == keep:
+                select_row = i
+        if select_row >= 0:
+            self.table.selectRow(select_row)
+        elif rows:
+            self.table.selectRow(0)
+        else:
+            self._clear_editor()
+
+    def _clear_editor(self) -> None:
+        self._selected_id = None
+        self.name_edit.clear()
+        self.password_edit.clear()
+        self._set_rating_boxes("")
+
+    def _selection_changed(self) -> None:
+        items = self.table.selectedItems()
+        if not items:
+            self._clear_editor()
+            return
+        head = self.table.item(items[0].row(), 0)
+        if head is None:
+            self._clear_editor()
+            return
+        row = head.data(Qt.UserRole)
+        if not isinstance(row, dict):
+            self._clear_editor()
+            return
+        self._selected_id = int(row["user_id"])
+        self.name_edit.setText(row["user_name"])
+        self.password_edit.setText(row["password"])
+        idx = self.class_combo.findData(int(row["user_class_id"]))
+        self.class_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        self._set_rating_boxes(row["show_ratings"])
+
+    def _save(self) -> None:
+        if self._selected_id is None:
+            return
+        class_id = self.class_combo.currentData()
+        try:
+            result = update_user(
+                self.bottle,
+                self._selected_id,
+                name=self.name_edit.text(),
+                password=self.password_edit.text(),
+                user_class_id=int(class_id) if class_id is not None else None,
+                show_ratings=self._show_ratings_text(),
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        self.status.setText(f"Saved user {result['user_name']!r}.")
+        self._reload_table()
+
+    def _add(self) -> None:
+        class_id = self.class_combo.currentData()
+        try:
+            result = create_user(
+                self.bottle,
+                self.name_edit.text(),
+                password=self.password_edit.text(),
+                user_class_id=int(class_id) if class_id is not None else 3,
+                show_ratings=self._show_ratings_text(),
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        self._selected_id = int(result["user_id"])
+        self.status.setText(f"Created user {result['user_name']!r}.")
+        self._reload_table()
+
+
 class ImportFolderDialog(QDialog):
     """Pick a folder, tick path tokens that should become tags, preview, import."""
 
@@ -1655,6 +2007,8 @@ class Main(QMainWindow):
         self.admin_menu.addAction("Backup Database", self._backup)
         self.admin_menu.addAction("Edit Aliases", self._aliases)
         self.admin_menu.addAction("Edit Tags…", self._edit_tags)
+        self.admin_menu.addAction("Edit Ratings…", self._edit_ratings)
+        self.admin_menu.addAction("Edit Users…", self._edit_users)
         self.admin_menu.addAction("Recount Tags", self._recount)
         self.admin_menu.addAction("Query…", self._query)
         self.admin_menu.menuAction().setVisible(user.is_admin)
@@ -1753,6 +2107,34 @@ class Main(QMainWindow):
         self.run_search()
         if self.viewer.rec is not None:
             self.viewer._fill_tags()
+
+    def _edit_ratings(self):
+        RatingsEditorDialog(self.bottle, self).exec_()
+        self.viewer._reload_ratings()
+        self.run_search()
+
+    def _edit_users(self):
+        UsersEditorDialog(self.bottle, self).exec_()
+        # Refresh current session if this account's row was edited.
+        row = self.bottle.conn.execute(
+            """
+            SELECT u.user_name, u.show_ratings, c.is_admin
+            FROM users u
+            LEFT JOIN user_classes c ON c.user_class_id = u.user_class_id
+            WHERE u.user_id=?
+            """,
+            (self.user.user_id,),
+        ).fetchone()
+        if row is not None:
+            self.user.name = str(row["user_name"])
+            self.user.show_ratings = row["show_ratings"] or ""
+            self.user.is_admin = (row["is_admin"] or "N").upper() == "Y"
+            self.viewer.show_ratings = self.user.show_ratings
+            self.admin_menu.menuAction().setVisible(self.user.is_admin)
+            self.setWindowTitle(
+                f"imgdb — {self.bottle.base.name} ({self.user.name})"
+            )
+        self.run_search()
 
     def _recount(self):
         try:

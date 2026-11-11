@@ -1,16 +1,25 @@
 import sqlite3
 
 from imgdb_app.admin import (
+    add_rating,
     backup_database,
+    create_user,
     delete_alias,
+    delete_rating,
     list_aliases,
+    list_ratings_detail,
     list_tag_categories,
     list_tags,
+    list_user_classes,
+    list_users,
     recount_tags,
     rename_tag,
+    update_rating,
     update_tag,
+    update_user,
     upsert_alias,
 )
+from imgdb_app.auth import login
 from imgdb_app.search import resolve_tag_ids, save_image_tags, search_images, tags_for_image
 
 
@@ -143,3 +152,65 @@ def test_update_tag_sets_category(dummy_bottle):
     assert result["category_id"] == 2
     row = next(r for r in list_tags(dummy_bottle) if r["tag_id"] == tid)
     assert row["category_name"] == "Character"
+
+
+def test_ratings_editor_update_add_delete(dummy_bottle):
+    rows = list_ratings_detail(dummy_bottle)
+    assert any(r["rating_id"] == 2 and r["description"] == "safe" for r in rows)
+    updated = update_rating(dummy_bottle, 2, description="Safe", orig_code="S")
+    assert updated["description"] == "Safe"
+    assert updated["orig_code"] == "S"
+    added = add_rating(dummy_bottle, description="custom", orig_code="c")
+    assert added["rating_id"] >= 6
+    iid = dummy_bottle.conn.execute(
+        "SELECT image_id FROM images LIMIT 1"
+    ).fetchone()[0]
+    dummy_bottle.conn.execute(
+        "UPDATE images SET rating_id=? WHERE image_id=?",
+        (added["rating_id"], iid),
+    )
+    dummy_bottle.conn.commit()
+    deleted = delete_rating(dummy_bottle, added["rating_id"], reassign_to=1)
+    assert deleted["images_moved"] == 1
+    assert (
+        dummy_bottle.conn.execute(
+            "SELECT rating_id FROM images WHERE image_id=?", (iid,)
+        ).fetchone()[0]
+        == 1
+    )
+    assert (
+        dummy_bottle.conn.execute(
+            "SELECT 1 FROM ratings WHERE rating_id=?", (added["rating_id"],)
+        ).fetchone()
+        is None
+    )
+
+
+def test_users_editor_create_and_update(dummy_bottle):
+    classes = list_user_classes(dummy_bottle)
+    assert {c["name"] for c in classes} >= {"admin", "anonymous", "user"}
+    created = create_user(
+        dummy_bottle,
+        "Editor",
+        password="secret",
+        user_class_id=3,
+        show_ratings="1;2",
+    )
+    assert created["user_id"] > 2
+    users = list_users(dummy_bottle)
+    assert any(u["user_name"] == "Editor" for u in users)
+    updated = update_user(
+        dummy_bottle,
+        created["user_id"],
+        name="Editor2",
+        password="secret2",
+        user_class_id=1,
+        show_ratings="",
+    )
+    assert updated["user_name"] == "Editor2"
+    assert updated["user_class_id"] == 1
+    assert updated["show_ratings"] == ""
+    user = login(dummy_bottle, "Editor2", "secret2")
+    assert user is not None
+    assert user.is_admin is True
+    assert user.show_ratings == ""
