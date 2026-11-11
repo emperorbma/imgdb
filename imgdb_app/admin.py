@@ -155,19 +155,22 @@ def list_tags(bottle: Bottle, query: str = "") -> list[dict]:
 
 
 def set_tag_category(bottle: Bottle, tag_id: int, category_id: int) -> None:
+    """Set a tag's category. ``0`` clears the category (uncategorized)."""
     row = bottle.conn.execute(
         "SELECT 1 FROM tags WHERE tag_id=?", (int(tag_id),)
     ).fetchone()
     if row is None:
         raise ValueError(f"tag_id {tag_id} not found")
-    cat = bottle.conn.execute(
-        "SELECT 1 FROM tag_categories WHERE category_id=?", (int(category_id),)
-    ).fetchone()
-    if cat is None:
-        raise ValueError(f"category_id {category_id} not found")
+    cid = int(category_id)
+    if cid != 0:
+        cat = bottle.conn.execute(
+            "SELECT 1 FROM tag_categories WHERE category_id=?", (cid,)
+        ).fetchone()
+        if cat is None:
+            raise ValueError(f"category_id {cid} not found")
     bottle.conn.execute(
         "UPDATE tags SET category_id=? WHERE tag_id=?",
-        (int(category_id), int(tag_id)),
+        (cid, int(tag_id)),
     )
     bottle.conn.commit()
 

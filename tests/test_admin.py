@@ -152,6 +152,11 @@ def test_update_tag_sets_category(dummy_bottle):
     assert result["category_id"] == 2
     row = next(r for r in list_tags(dummy_bottle) if r["tag_id"] == tid)
     assert row["category_name"] == "Character"
+    cleared = update_tag(dummy_bottle, tid, category_id=0)
+    assert cleared["category_id"] == 0
+    row = next(r for r in list_tags(dummy_bottle) if r["tag_id"] == tid)
+    assert row["category_id"] == 0
+    assert row["category_name"] == ""
 
 
 def test_ratings_editor_update_add_delete(dummy_bottle):
