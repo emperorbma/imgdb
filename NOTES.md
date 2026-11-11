@@ -1,7 +1,7 @@
 Python `imgdb` lives here.
 
 - Bottles stay separate directories beside this tree. The picker finds them. They are not in git.
-- Library master config / prefer-list / root: `imgdb.master.ini` in the repo or beside it (`../imgdb.master.ini`; legacy `imgdb.local.ini` still read), or File → Library Root…. Env: `IMGDB_LIBRARY_ROOT`, `IMGDB_MASTER_CONFIG` (legacy `IMGDB_LOCAL_CONFIG`).
+- Library master config / prefer-list / root: `imgdb.master.ini` in the repo or beside it (`../imgdb.master.ini`; legacy `imgdb.local.ini` still read), or Tools → Library Root…. Env: `IMGDB_LIBRARY_ROOT`, `IMGDB_MASTER_CONFIG` (legacy `IMGDB_LOCAL_CONFIG`).
 - Launch: `~/imgdb/imgdb.sh` (picker; wrapper uses **uv** when present). `--base` opens one bottle.
 - Env: `uv.lock` + `.python-version`; other machine: `uv sync --group dev`
 
@@ -17,7 +17,7 @@ Python `imgdb` lives here.
 | Image First/Last/Next/Prior, Go to ID; pane scales to fit; Actual size is 1:1 | Yes |
 | Image View keyboard (←/→, Home/End, Ctrl+G go-to, Ctrl+F search) | Yes (viewer shortcuts; tests) |
 | Image View zoom in/out/fit (Ctrl++/−/0, Ctrl+wheel); scrollbars when oversized | Yes (viewer; tests) |
-| Import folder (dir names → tags; path-token checklist + predictive preview) | Yes (File → Import Folder…; tests) |
+| Import folder (dir names → tags; path-token checklist + predictive preview) | Yes (Tools → Import Folder…; tests) |
 | Open File (external viewer) | Yes (xdg-open / QDesktopServices) |
 | Add File (MD5, copy into `XX/<md5>`, dedup) | Yes (viewer + main; tests) |
 | Replace File | Yes (viewer; tests) |
@@ -25,17 +25,18 @@ Python `imgdb` lives here.
 | Transfer to another bottle (copy/move; tag check; optional create tags) | Yes (viewer; tests) |
 | New bottle (empty catalog under library root; optional copy categories) | Yes (picker / File / transfer; tests) |
 | Add bottle from path (register in gitignored imgdb.master.ini) | Yes (picker / File / transfer; tests) |
-| Library root config (base path for relative bottle names) | Yes (`[library] root=` / File → Library Root…; tests) |
-| Stale imgdb.ini data=/images= after moving bottles | Falls back to `{base}/data`; rewrites on open / add-from-path / File → Repair Bottle Paths… |
+| Library root config (base path for relative bottle names) | Yes (`[library] root=` / Tools → Library Root…; tests) |
+| Stale imgdb.ini data=/images= after moving bottles | Falls back to `{base}/data`; rewrites on open / add-from-path / Tools → Repair Bottle Paths… |
 | User login / Change User / Admin only if `is_admin='Y'` | Yes (plaintext password, same as Lazarus) |
 | User Settings / ratings visibility filter | Yes (File → User Settings… edit window; blank means all; Admin seeded blank) |
-| Admin: Backup sqlite | Yes (`{base}/backup/imgdb.sqlite`) |
-| Admin: Edit Aliases | Yes |
-| Admin: Edit Tags (name, category, aliases; rename/merge) | Yes (Admin → Edit Tags…; tests) |
-| Admin: Edit Ratings (labels; add/delete with reassign) | Yes (Admin → Edit Ratings…; tests) |
-| Admin: Edit Users (name, password, class, show_ratings) | Yes (Admin → Edit Users…; tests) |
-| Admin: Recount Tags | Yes (one SQL UPDATE) |
-| Admin: Query Util (raw SQL grid) | Yes (table click → SELECT * LIMIT 100 + run; one statement) |
+| Menus: File (session), Tools (bottles/import), Admin Editors/Tools | Yes |
+| Admin: Backup sqlite | Yes (Admin → Tools → Backup Database; `{base}/backup/imgdb.sqlite`) |
+| Admin: Edit Aliases | Yes (Admin → Editors → Aliases…) |
+| Admin: Edit Tags (name, category, aliases; rename/merge) | Yes (Admin → Editors → Tags…; tests) |
+| Admin: Edit Ratings (labels; add/delete with reassign) | Yes (Admin → Editors → Ratings…; tests) |
+| Admin: Edit Users (name, password, class, show_ratings) | Yes (Admin → Editors → Users…; tests) |
+| Admin: Recount Tags | Yes (Admin → Tools → Recount Tags) |
+| Admin: Query Util (raw SQL grid) | Yes (Admin → Tools → Query…; table click → SELECT * LIMIT 100 + run) |
 | Scan `images/` for files not in sqlite (`AddMissingFilesFromDBDirs`) | **Commented out in Pascal too** |
 | Pools / `tag_implications` | Not in ported schema; never had a UI in Pascal either |
 
