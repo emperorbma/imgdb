@@ -8,6 +8,9 @@ from imgdb_app.bottle import (
     Bottle,
     create_bottle,
     is_bottle,
+    load_master_settings,
+    rename_bottle,
+    save_master_settings,
     validate_bottle_name,
 )
 from imgdb_app.files import add_image, get_image
@@ -26,6 +29,24 @@ def test_validate_bottle_name_rejects_bad():
     with pytest.raises(ValueError):
         validate_bottle_name(".hidden")
     assert validate_bottle_name(" Archive_1 ") == "Archive_1"
+    assert validate_bottle_name("foo.bar") == "foo.bar"
+
+
+def test_rename_bottle_updates_directory_and_known(tmp_path: Path):
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    cfg = tmp_path / "imgdb.master.ini"
+    bottle = create_bottle("old.name", root=lib)
+    bottle.close()
+    save_master_settings(lib, ["old.name", "other"], cfg)
+    dest = rename_bottle(
+        lib / "old.name", "new_name", root=lib, config_path=cfg
+    )
+    assert dest == (lib / "new_name").resolve()
+    assert is_bottle(dest)
+    assert not (lib / "old.name").exists()
+    _root, known = load_master_settings(cfg)
+    assert known == ("new_name", "other")
 
 
 def test_create_bottle_bootstraps_layout(tmp_path: Path):

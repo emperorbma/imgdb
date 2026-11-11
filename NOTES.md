@@ -24,6 +24,7 @@ Python `imgdb` lives here.
 | Save File (export copy out) | Yes (viewer; `$HOME` + stem.ext suggestion; tests) |
 | Transfer to another bottle (copy/move; tag check; optional create tags) | Yes (viewer; tests) |
 | New bottle (empty catalog under library root; optional copy categories) | Yes (picker / File / transfer; tests) |
+| Rename bottle (folder + bottles.known; mid-dots OK, no leading dot) | Yes (File → Bottles → Rename Bottle…; tests) |
 | Add bottle from path (register in gitignored imgdb.master.ini) | Yes (picker / File / transfer; tests) |
 | Library root config (base path for relative bottle names) | Yes (`[library] root=` / File → Bottles → Library Root…; tests) |
 | Stale imgdb.ini data=/images= after moving bottles | Falls back to `{base}/data`; rewrites on open / add-from-path / File → Bottles → Repair Bottle Paths… |
