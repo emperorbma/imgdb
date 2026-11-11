@@ -26,6 +26,7 @@ from PyQt5.QtWidgets import (
     QScrollArea,
     QShortcut,
     QSizePolicy,
+    QSlider,
     QSplitter,
     QStackedWidget,
     QTableWidget,
@@ -414,6 +415,156 @@ class LoginDialog(QDialog):
         self.accept()
 
 
+class VideoHost(QWidget):
+    """Full-bleed QVideoWidget with a bottom overlay: pause, seek, volume."""
+
+    def __init__(self, path: Path, parent=None):
+        super().__init__(parent)
+        from PyQt5.QtMultimedia import QMediaContent, QMediaPlayer
+        from PyQt5.QtMultimediaWidgets import QVideoWidget
+
+        self._seeking = False
+        self.video = QVideoWidget(self)
+        self.player = QMediaPlayer(self)
+        self.player.setVideoOutput(self.video)
+        self.player.setMedia(QMediaContent(QUrl.fromLocalFile(str(path))))
+        self.player.setVolume(80)
+
+        self.bar = QWidget(self)
+        self.bar.setObjectName("videoOverlay")
+        self.bar.setStyleSheet(
+            "#videoOverlay {"
+            "  background: rgba(0, 0, 0, 160);"
+            "  color: #eee;"
+            "}"
+            "#videoOverlay QLabel { color: #eee; }"
+            "#videoOverlay QPushButton {"
+            "  background: transparent; color: #eee; border: none; padding: 2px 8px;"
+            "}"
+            "#videoOverlay QPushButton:hover { color: #fff; }"
+            "#videoOverlay QSlider::groove:horizontal {"
+            "  height: 4px; background: #555;"
+            "}"
+            "#videoOverlay QSlider::handle:horizontal {"
+            "  width: 10px; margin: -5px 0; background: #ddd;"
+            "}"
+        )
+        bar_l = QHBoxLayout(self.bar)
+        bar_l.setContentsMargins(8, 4, 8, 4)
+        bar_l.setSpacing(8)
+
+        self.play_btn = QPushButton("Pause")
+        self.play_btn.setToolTip("Play / Pause (Space)")
+        self.play_btn.clicked.connect(self.toggle_pause)
+        bar_l.addWidget(self.play_btn)
+
+        self.pos_label = QLabel("0:00")
+        self.pos_label.setMinimumWidth(40)
+        bar_l.addWidget(self.pos_label)
+
+        self.seek = QSlider(Qt.Horizontal)
+        self.seek.setRange(0, 0)
+        self.seek.setToolTip("Seek")
+        self.seek.sliderPressed.connect(self._seek_pressed)
+        self.seek.sliderReleased.connect(self._seek_released)
+        self.seek.sliderMoved.connect(self._seek_moved)
+        bar_l.addWidget(self.seek, 1)
+
+        self.dur_label = QLabel("0:00")
+        self.dur_label.setMinimumWidth(40)
+        bar_l.addWidget(self.dur_label)
+
+        self.mute_btn = QPushButton("Vol")
+        self.mute_btn.setToolTip("Mute / unmute")
+        self.mute_btn.clicked.connect(self._toggle_mute)
+        bar_l.addWidget(self.mute_btn)
+
+        self.volume = QSlider(Qt.Horizontal)
+        self.volume.setRange(0, 100)
+        self.volume.setValue(80)
+        self.volume.setFixedWidth(90)
+        self.volume.setToolTip("Volume")
+        self.volume.valueChanged.connect(self._volume_changed)
+        bar_l.addWidget(self.volume)
+
+        self.player.positionChanged.connect(self._position_changed)
+        self.player.durationChanged.connect(self._duration_changed)
+        self.player.stateChanged.connect(self._state_changed)
+        self.player.play()
+        self.setMinimumHeight(120)
+        self.setFocusPolicy(Qt.StrongFocus)
+
+    @staticmethod
+    def _fmt_ms(ms: int) -> str:
+        secs = max(0, int(ms) // 1000)
+        m, s = divmod(secs, 60)
+        h, m = divmod(m, 60)
+        if h:
+            return f"{h}:{m:02d}:{s:02d}"
+        return f"{m}:{s:02d}"
+
+    def toggle_pause(self) -> None:
+        from PyQt5.QtMultimedia import QMediaPlayer
+
+        if self.player.state() == QMediaPlayer.PlayingState:
+            self.player.pause()
+        else:
+            self.player.play()
+
+    def stop(self) -> None:
+        self.player.stop()
+
+    def _state_changed(self, state) -> None:
+        from PyQt5.QtMultimedia import QMediaPlayer
+
+        playing = state == QMediaPlayer.PlayingState
+        self.play_btn.setText("Pause" if playing else "Play")
+
+    def _duration_changed(self, duration: int) -> None:
+        self.seek.setRange(0, max(0, int(duration)))
+        self.dur_label.setText(self._fmt_ms(duration))
+
+    def _position_changed(self, position: int) -> None:
+        if not self._seeking:
+            self.seek.setValue(int(position))
+        self.pos_label.setText(self._fmt_ms(position))
+
+    def _seek_pressed(self) -> None:
+        self._seeking = True
+
+    def _seek_moved(self, position: int) -> None:
+        self.pos_label.setText(self._fmt_ms(position))
+
+    def _seek_released(self) -> None:
+        self.player.setPosition(int(self.seek.value()))
+        self._seeking = False
+
+    def _volume_changed(self, value: int) -> None:
+        self.player.setVolume(int(value))
+        if value > 0 and self.player.isMuted():
+            self.player.setMuted(False)
+            self.mute_btn.setText("Vol")
+
+    def _toggle_mute(self) -> None:
+        muted = not self.player.isMuted()
+        self.player.setMuted(muted)
+        self.mute_btn.setText("Muted" if muted else "Vol")
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.video.setGeometry(self.rect())
+        bar_h = max(self.bar.sizeHint().height(), 36)
+        self.bar.setGeometry(0, max(0, self.height() - bar_h), self.width(), bar_h)
+        self.bar.raise_()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Space:
+            self.toggle_pause()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
 class Viewer(QWidget):
     def __init__(
         self,
@@ -577,6 +728,7 @@ class Viewer(QWidget):
         self._bind_shortcut("Ctrl++", self._zoom_in)
         self._bind_shortcut("Ctrl+-", self._zoom_out)
         self._bind_shortcut("Ctrl+0", self._zoom_fit)
+        self._bind_shortcut(Qt.Key_Space, self._toggle_video_pause)
 
     def _focus_goto(self) -> None:
         self.goto_edit.setFocus()
@@ -659,6 +811,10 @@ class Viewer(QWidget):
             if w is not None:
                 w.deleteLater()
 
+    def _toggle_video_pause(self) -> None:
+        if isinstance(self._player, VideoHost):
+            self._player.toggle_pause()
+
     def _show_rec(self, rec: dict | None) -> None:
         self.rec = rec
         self._zoom = 1.0
@@ -685,16 +841,9 @@ class Viewer(QWidget):
             return
         if ext in VIDEO:
             try:
-                from PyQt5.QtMultimedia import QMediaContent, QMediaPlayer
-                from PyQt5.QtMultimediaWidgets import QVideoWidget
-
-                video = QVideoWidget()
-                player = QMediaPlayer(self)
-                player.setVideoOutput(video)
-                player.setMedia(QMediaContent(QUrl.fromLocalFile(str(path))))
-                player.play()
-                self._player = player
-                self.media_l.addWidget(video, 1)
+                host = VideoHost(path, self)
+                self._player = host
+                self.media_l.addWidget(host, 1)
             except Exception as exc:
                 self.media_l.addWidget(QLabel(f"Video widget failed ({exc}).\n{path}"))
             return
