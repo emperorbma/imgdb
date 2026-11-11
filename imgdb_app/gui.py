@@ -1297,6 +1297,7 @@ class TagEditorDialog(QDialog):
         right_l.addWidget(self.name_edit)
         right_l.addWidget(QLabel("Category"))
         self.category = QComboBox()
+        self.category.addItem("(none)", 0)
         for cat in list_tag_categories(bottle):
             self.category.addItem(cat["name"], cat["category_id"])
         right_l.addWidget(self.category)
@@ -1381,7 +1382,9 @@ class TagEditorDialog(QDialog):
         self._filling = True
         self._selected_id = int(tag["tag_id"])
         self.name_edit.setText(tag["tag_name"])
-        idx = self.category.findData(int(tag["category_id"]))
+        cat_id = int(tag["category_id"] or 0)
+        idx = self.category.findData(cat_id)
+        # Unknown / cleared categories land on (none).
         self.category.setCurrentIndex(idx if idx >= 0 else 0)
         self.alias_list.clear()
         for alias in tag.get("aliases") or []:
