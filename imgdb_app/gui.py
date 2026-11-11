@@ -72,6 +72,7 @@ from .bottle import (
     discover_bottles,
     is_bottle,
     library_root,
+    rename_bottle,
     repair_bottles_under,
     set_library_root,
 )
@@ -317,6 +318,63 @@ class NewBottleDialog(QDialog):
         except Exception as exc:
             QMessageBox.warning(self, "imgdb", str(exc))
             return
+        self.accept()
+
+
+class RenameBottleDialog(QDialog):
+    """Pick a bottle and a new directory name (rename runs in MainWindow)."""
+
+    def __init__(self, current: Bottle | None = None, parent=None):
+        super().__init__(parent)
+        self.current = current
+        self.selected: Path | None = None
+        self.new_name = ""
+        self.setWindowTitle("Rename bottle")
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            QLabel(
+                "Rename a bottle folder. Mid-name dots are allowed; "
+                "names may not start with a dot. Updates imgdb.master.ini "
+                "when the bottle is prefer-listed."
+            )
+        )
+        layout.addWidget(QLabel("Bottle"))
+        self.bottle_combo = QComboBox()
+        for path in discover_bottles():
+            label = path.name
+            if current is not None and path.resolve() == current.base.resolve():
+                label = f"{path.name} (current)"
+            self.bottle_combo.addItem(label, path)
+        layout.addWidget(self.bottle_combo)
+        layout.addWidget(QLabel("New name"))
+        self.name_edit = QLineEdit()
+        self.name_edit.setPlaceholderText("new directory name")
+        layout.addWidget(self.name_edit)
+        if self.bottle_combo.count():
+            self._fill_name(self.bottle_combo.currentIndex())
+        self.bottle_combo.currentIndexChanged.connect(self._fill_name)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self._ok)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.name_edit.setFocus()
+
+    def _fill_name(self, index: int) -> None:
+        path = self.bottle_combo.itemData(index)
+        if isinstance(path, Path):
+            self.name_edit.setText(path.name)
+
+    def _ok(self) -> None:
+        path = self.bottle_combo.currentData()
+        new_name = self.name_edit.text().strip()
+        if not isinstance(path, Path):
+            QMessageBox.warning(self, "imgdb", "No bottle selected.")
+            return
+        if not new_name:
+            QMessageBox.warning(self, "imgdb", "New name is required.")
+            return
+        self.selected = path
+        self.new_name = new_name
         self.accept()
 
 
@@ -1998,6 +2056,7 @@ class Main(QMainWindow):
         bottles = file_menu.addMenu("Bottles")
         bottles.addAction("Change Bottle…", self.switch_bottle)
         bottles.addAction("New Bottle…", self._new_bottle)
+        bottles.addAction("Rename Bottle…", self._rename_bottle)
         bottles.addAction("Add Bottle from Path…", self._add_bottle_from_path)
         bottles.addAction("Library Root…", self._library_root)
         bottles.addAction("Repair Bottle Paths…", self._repair_bottle_paths)
@@ -2202,6 +2261,35 @@ class Main(QMainWindow):
             created.close()
             return
         self._adopt_bottle(created)
+
+    def _rename_bottle(self):
+        dlg = RenameBottleDialog(current=self.bottle, parent=self)
+        if dlg.exec_() != QDialog.Accepted or dlg.selected is None:
+            return
+        path = dlg.selected
+        was_current = path.resolve() == self.bottle.base.resolve()
+        if was_current:
+            self.bottle.close()
+        try:
+            dest = rename_bottle(path, dlg.new_name)
+        except Exception as exc:
+            if was_current:
+                try:
+                    self.bottle = Bottle(path)
+                    self.viewer.bottle = self.bottle
+                except Exception:
+                    pass
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        if was_current:
+            try:
+                self._adopt_bottle(Bottle(dest))
+            except Exception as exc:
+                QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        QMessageBox.information(
+            self, "imgdb", f"Renamed bottle to {dest.name}."
+        )
 
     def _add_bottle_from_path(self):
         d = QFileDialog.getExistingDirectory(

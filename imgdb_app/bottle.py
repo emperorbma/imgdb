@@ -437,6 +437,70 @@ def validate_bottle_name(name: str) -> str:
     return name
 
 
+def rename_bottle(
+    path: Path,
+    new_name: str,
+    *,
+    root: Path | None = None,
+    config_path: Path | None = None,
+) -> Path:
+    """Rename a bottle directory and update ``bottles.known`` if listed.
+
+    The bottle must not have an open ``Bottle`` connection to ``path``.
+    ``new_name`` must pass ``validate_bottle_name`` (leading dots are rejected;
+    dots elsewhere are fine).
+    """
+    new_name = validate_bottle_name(new_name)
+    old = path.expanduser().resolve()
+    if not is_bottle(old):
+        raise ValueError(f"not a bottle: {old}")
+
+    lib_root = (root if root is not None else library_root()).resolve()
+    try:
+        old.relative_to(lib_root)
+        under_lib = True
+    except ValueError:
+        under_lib = False
+    if under_lib:
+        dest = (lib_root / new_name).resolve()
+        if not str(dest).startswith(str(lib_root)):
+            raise ValueError("bottle path escapes library root")
+    else:
+        # Outside the library root: rename beside the current directory.
+        dest = (old.parent / new_name).resolve()
+
+    if dest == old:
+        return old
+    if dest.exists():
+        raise FileExistsError(f"destination already exists: {dest}")
+
+    old.rename(dest)
+    if not is_bottle(dest):
+        # Extremely unlikely; roll back the directory name if we can.
+        try:
+            dest.rename(old)
+        except OSError:
+            pass
+        raise ValueError(f"rename left a non-bottle at {dest}")
+
+    cfg_path = config_path if config_path is not None else master_config_path()
+    cfg_root, known = load_master_settings(cfg_path)
+    new_known: list[str] = []
+    replaced = False
+    for entry in known:
+        primary = resolve_known_entry(entry, cfg_root)
+        listed = resolve_known_bottle(entry, cfg_root)
+        if primary == old or listed == old:
+            new_known.append(known_entry_for(dest, cfg_root))
+            replaced = True
+        else:
+            new_known.append(entry)
+    if replaced:
+        save_master_settings(cfg_root, new_known, cfg_path)
+    repair_bottle_ini(dest)
+    return dest
+
+
 def create_bottle(
     name: str,
     *,
