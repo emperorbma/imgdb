@@ -91,6 +91,7 @@ from .files import (
     replace_image,
     set_image_rating,
 )
+from .session_dirs import remember_session_dir, session_browse_dir
 from .import_folder import (
     import_folder,
     plan_import,
@@ -1124,10 +1125,11 @@ class Viewer(QWidget):
 
     def _add_file(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "Add File", str(Path.home())
+            self, "Add File", str(session_browse_dir())
         )
         if not path:
             return
+        remember_session_dir(path)
         try:
             new_id = add_image(self.bottle, Path(path), user_id=self.user_id)
         except DuplicateHash as dup:
@@ -1157,10 +1159,11 @@ class Viewer(QWidget):
         if self.rec is None:
             return
         path, _ = QFileDialog.getOpenFileName(
-            self, "Replace File", str(Path.home())
+            self, "Replace File", str(session_browse_dir())
         )
         if not path:
             return
+        remember_session_dir(path)
         try:
             replace_image(
                 self.bottle, self.rec["image_id"], Path(path), user_id=self.user_id
@@ -1183,6 +1186,7 @@ class Viewer(QWidget):
         )
         if not path:
             return
+        remember_session_dir(path)
         try:
             written = export_image(self.bottle, self.rec["image_id"], Path(path))
         except Exception as exc:
@@ -2308,10 +2312,12 @@ class ImportFolderDialog(QDialog):
         self._buttons = buttons
 
     def _browse(self):
-        start = self.path_edit.text().strip() or str(library_root())
+        typed = self.path_edit.text().strip()
+        start = typed or str(session_browse_dir())
         d = QFileDialog.getExistingDirectory(self, "Import folder", start)
         if not d:
             return
+        remember_session_dir(d)
         self.path_edit.setText(d)
         self._reload_segments()
 
@@ -2398,6 +2404,7 @@ class ImportFolderDialog(QDialog):
         if source is None:
             QMessageBox.warning(self, "imgdb", "Choose an existing folder.")
             return
+        remember_session_dir(source)
         checks = self._segment_checks()
         on_dup = "tag" if self.dup_box.isChecked() else "skip"
         self._buttons.setEnabled(False)
@@ -2828,10 +2835,11 @@ class Main(QMainWindow):
 
     def add_file(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "Add File", str(Path.home())
+            self, "Add File", str(session_browse_dir())
         )
         if not path:
             return
+        remember_session_dir(path)
         try:
             new_id = add_image(self.bottle, Path(path), user_id=self.user_id)
         except DuplicateHash as dup:
