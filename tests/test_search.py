@@ -1,4 +1,9 @@
-from imgdb_app.search import save_image_tags, search_images, tags_for_image
+from imgdb_app.search import (
+    remove_tag_from_image,
+    save_image_tags,
+    search_images,
+    tags_for_image,
+)
 
 
 def test_save_tags_roundtrip_on_dummy(dummy_bottle):
@@ -22,6 +27,15 @@ def test_save_tags_roundtrip_on_dummy(dummy_bottle):
         "SELECT count FROM tags WHERE tag_name='alpha'"
     ).fetchone()[0]
     assert count == 0
+
+
+def test_remove_tag_from_image(dummy_bottle):
+    iid = dummy_bottle.conn.execute(
+        "SELECT image_id FROM images LIMIT 1"
+    ).fetchone()[0]
+    save_image_tags(dummy_bottle, iid, "keep drop")
+    names = remove_tag_from_image(dummy_bottle, iid, "drop")
+    assert names == ["keep"]
 
 
 def test_search_hides_ratings_outside_the_list(dummy_bottle):

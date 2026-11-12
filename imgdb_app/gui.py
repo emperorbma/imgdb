@@ -17,11 +17,13 @@ from PyQt5.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -54,6 +56,7 @@ from .admin import (
     list_user_classes,
     list_users,
     recount_tags,
+    rename_tag,
     update_rating,
     update_tag,
     update_tag_category,
@@ -109,7 +112,13 @@ from .nav import (
     page_slice,
     prev_image_id,
 )
-from .search import save_image_tags, search_images, tags_for_image
+from .search import (
+    remove_tag_from_image,
+    resolve_existing_tag_id,
+    save_image_tags,
+    search_images,
+    tags_for_image,
+)
 from .thumbs import VIDEO, ensure_thumb
 
 _ZOOM_STEP = 1.25
@@ -581,6 +590,7 @@ class Viewer(QWidget):
         user_id: int = 2,
         on_changed=None,
         show_ratings: str = "",
+        is_admin: bool = False,
     ):
         super().__init__(parent)
         self.bottle = bottle
@@ -590,6 +600,7 @@ class Viewer(QWidget):
         self.on_changed = on_changed
         self.user_id = user_id
         self.show_ratings = show_ratings
+        self.is_admin = is_admin
         self._filling_rating = False
         self._movie = None
         self._player = None
@@ -607,6 +618,8 @@ class Viewer(QWidget):
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
         self.tree.setRootIsDecorated(True)
+        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._tag_context_menu)
         self.tree.itemClicked.connect(self._tree_click)
         left_l.addWidget(self.tree, 1)
         self.tag_edit = QTextEdit()
@@ -1110,6 +1123,95 @@ class Viewer(QWidget):
         name = item.data(0, Qt.UserRole)
         if name and self.on_tag_click:
             self.on_tag_click(name)
+
+    def _tag_context_menu(self, pos) -> None:
+        item = self.tree.itemAt(pos)
+        if item is None:
+            return
+        name = item.data(0, Qt.UserRole)
+        if not name:
+            return
+        menu = QMenu(self)
+        search_act = menu.addAction("Search tag")
+        copy_act = menu.addAction("Copy tag name")
+        remove_act = menu.addAction("Remove from image")
+        rename_act = None
+        cat_menu = None
+        if self.is_admin:
+            menu.addSeparator()
+            rename_act = menu.addAction("Rename tag…")
+            cat_menu = menu.addMenu("Set category")
+            none_act = cat_menu.addAction("(none)")
+            none_act.setData(0)
+            for cat in list_tag_categories(self.bottle):
+                act = cat_menu.addAction(cat["name"])
+                act.setData(int(cat["category_id"]))
+        chosen = menu.exec_(self.tree.viewport().mapToGlobal(pos))
+        if chosen is None:
+            return
+        if chosen is search_act:
+            if self.on_tag_click:
+                self.on_tag_click(str(name))
+            return
+        if chosen is copy_act:
+            QApplication.clipboard().setText(str(name))
+            return
+        if chosen is remove_act:
+            self._ctx_remove_tag(str(name))
+            return
+        if rename_act is not None and chosen is rename_act:
+            self._ctx_rename_tag(str(name))
+            return
+        if cat_menu is not None and chosen.parent() is cat_menu:
+            cat_id = chosen.data()
+            if cat_id is not None:
+                self._ctx_set_tag_category(str(name), int(cat_id))
+
+    def _ctx_remove_tag(self, name: str) -> None:
+        if self.rec is None:
+            return
+        try:
+            remove_tag_from_image(self.bottle, int(self.rec["image_id"]), name)
+        except Exception as exc:
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        self._fill_tags()
+        if self.on_changed:
+            self.on_changed()
+
+    def _ctx_rename_tag(self, name: str) -> None:
+        new, ok = QInputDialog.getText(
+            self, "Rename tag", f"Rename {name!r} to:", text=name
+        )
+        if not ok:
+            return
+        try:
+            result = rename_tag(self.bottle, name, new)
+        except Exception as exc:
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        self._fill_tags()
+        if self.on_changed:
+            self.on_changed()
+        if result["merged"]:
+            self.info.setText(
+                f"Merged {result['old_name']!r} into {result['new_name']!r}.\n"
+                + self.info.text()
+            )
+
+    def _ctx_set_tag_category(self, name: str, category_id: int) -> None:
+        tid = resolve_existing_tag_id(self.bottle, name)
+        if tid is None:
+            QMessageBox.warning(self, "imgdb", f"tag {name!r} not found")
+            return
+        try:
+            update_tag(self.bottle, tid, category_id=int(category_id))
+        except Exception as exc:
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        self._fill_tags()
+        if self.on_changed:
+            self.on_changed()
 
     def _save_tags(self):
         if self.rec is None:
@@ -2293,6 +2395,14 @@ class ImportFolderDialog(QDialog):
         )
         layout.addWidget(self.dup_box)
 
+        layout.addWidget(
+            QLabel("Additional tags for every file (optional, space-separated):")
+        )
+        self.extra_tags_edit = QLineEdit()
+        self.extra_tags_edit.setPlaceholderText("forced tags applied to whole import")
+        self.extra_tags_edit.textChanged.connect(self._update_preview)
+        layout.addWidget(self.extra_tags_edit)
+
         layout.addWidget(QLabel("Predictive view (what would be imported):"))
         self.preview = QTextEdit()
         self.preview.setReadOnly(True)
@@ -2377,7 +2487,9 @@ class ImportFolderDialog(QDialog):
             return
         try:
             items = plan_import(
-                source, segment_checks=self._segment_checks()
+                source,
+                segment_checks=self._segment_checks(),
+                extra_tags=self.extra_tags_edit.text(),
             )
         except Exception as exc:
             self.preview.setPlainText(str(exc))
@@ -2415,6 +2527,7 @@ class ImportFolderDialog(QDialog):
                 self.bottle,
                 source,
                 segment_checks=checks,
+                extra_tags=self.extra_tags_edit.text(),
                 user_id=self.user_id,
                 on_duplicate=on_dup,
             )
@@ -2488,6 +2601,7 @@ class Main(QMainWindow):
             user_id=user.user_id,
             on_changed=self.run_search,
             show_ratings=user.show_ratings,
+            is_admin=user.is_admin,
         )
 
         self.search_page = QWidget()
@@ -2526,13 +2640,14 @@ class Main(QMainWindow):
         self.page_edit = QLineEdit()
         self.page_edit.setMaximumWidth(60)
         self.page_edit.returnPressed.connect(self._goto_page)
-        for cap, slot in (
-            ("First", lambda: self._set_page(1)),
-            ("Prior", self._prior_page),
-            ("Next", self._next_page),
-            ("Last", self._last_page),
+        for cap, slot, tip in (
+            ("First", lambda: self._set_page(1), "First page"),
+            ("←", self._prior_page, "Prior page (Left)"),
+            ("→", self._next_page, "Next page (Right)"),
+            ("Last", self._last_page, "Last page"),
         ):
             b = QPushButton(cap)
+            b.setToolTip(tip)
             b.clicked.connect(slot)
             pager.addWidget(b)
         pager.addWidget(QLabel("Page"))
@@ -2540,6 +2655,13 @@ class Main(QMainWindow):
         go_page = QPushButton("Go to")
         go_page.clicked.connect(self._goto_page)
         pager.addWidget(go_page)
+        pager.addWidget(QLabel("Per page"))
+        self.page_size_combo = QComboBox()
+        for n in (10, 20, 50, 100):
+            self.page_size_combo.addItem(str(n), n)
+        self.page_size_combo.setCurrentIndex(0)
+        self.page_size_combo.currentIndexChanged.connect(self._page_size_changed)
+        pager.addWidget(self.page_size_combo)
         pager.addStretch(1)
         v.addLayout(pager)
         self.status = QLabel()
@@ -2552,6 +2674,8 @@ class Main(QMainWindow):
 
         self.hits: list[dict] = []
         self.page = 1
+        self.page_size = PAGE_SIZE
+        self._install_search_shortcuts()
         self.run_search()
         self._show_image_view()
 
@@ -2600,6 +2724,7 @@ class Main(QMainWindow):
             self.user.show_ratings = row["show_ratings"] or ""
             self.user.is_admin = (row["is_admin"] or "N").upper() == "Y"
             self.viewer.show_ratings = self.user.show_ratings
+            self.viewer.is_admin = self.user.is_admin
             self.admin_menu.menuAction().setVisible(self.user.is_admin)
             self.setWindowTitle(
                 f"imgdb — {self.bottle.base.name} ({self.user.name})"
@@ -2735,17 +2860,29 @@ class Main(QMainWindow):
         self.run_search()
         self._show_image_view()
 
+    def _install_search_shortcuts(self) -> None:
+        # QListWidget eats Left/Right for icon move; shortcuts win instead.
+        self._search_shortcuts: list[QShortcut] = []
+        for key, slot in (
+            (Qt.Key_Left, self._prior_page),
+            (Qt.Key_Right, self._next_page),
+        ):
+            sc = QShortcut(QKeySequence(key), self.search_page)
+            sc.setContext(Qt.WidgetWithChildrenShortcut)
+
+            def _run(s=slot):
+                if self.stack.currentWidget() is not self.search_page:
+                    return
+                w = QApplication.focusWidget()
+                if isinstance(w, (QLineEdit, QTextEdit)):
+                    return
+                s()
+
+            sc.activated.connect(_run)
+            self._search_shortcuts.append(sc)
+
     def keyPressEvent(self, event):
-        # Image-view nav lives on Viewer shortcuts. Search page keeps page arrows.
-        if self.stack.currentWidget() is self.search_page:
-            w = QApplication.focusWidget()
-            if not isinstance(w, (QLineEdit, QTextEdit)):
-                if event.key() == Qt.Key_Right:
-                    self._next_page()
-                    return
-                if event.key() == Qt.Key_Left:
-                    self._prior_page()
-                    return
+        # Image-view nav lives on Viewer shortcuts; search arrows use shortcuts.
         super().keyPressEvent(event)
 
     def _show_image_view(self):
@@ -2794,22 +2931,32 @@ class Main(QMainWindow):
         self.hits = search_images(self.bottle, q, show_ratings=self.user.show_ratings)
         self._set_page(1)
 
+    def _page_size(self) -> int:
+        data = self.page_size_combo.currentData()
+        return int(data) if data is not None else PAGE_SIZE
+
+    def _page_size_changed(self, _index: int = 0) -> None:
+        self.page_size = self._page_size()
+        self._set_page(1)
+
     def _set_page(self, page: int) -> None:
         n = len(self.hits)
-        self.page = clamp_page(page, n)
+        size = self._page_size()
+        self.page_size = size
+        self.page = clamp_page(page, n, size)
         self.grid.clear()
-        for rec in page_slice(self.hits, self.page):
+        for rec in page_slice(self.hits, self.page, size):
             thumb = ensure_thumb(self.bottle, rec["hash"], rec["ext"])
             item = QListWidgetItem(f"#{rec['image_id']}\n{rec['filename']}")
             item.setData(Qt.UserRole, rec)
             if thumb:
                 item.setIcon(QIcon(str(thumb)))
             self.grid.addItem(item)
-        pages = page_count(n)
+        pages = page_count(n, size)
         self.page_edit.setText(str(self.page if pages else 1))
         self.status.setText(
             f"{n} hits — page {self.page} of {pages or 1} "
-            f"({PAGE_SIZE}/page) — {self.bottle.db_path}"
+            f"({size}/page) — {self.bottle.db_path}"
         )
         self.info.setPlainText(
             f"bottle {self.bottle.base}\n"
@@ -2824,7 +2971,7 @@ class Main(QMainWindow):
         self._set_page(self.page + 1)
 
     def _last_page(self):
-        self._set_page(page_count(len(self.hits)))
+        self._set_page(page_count(len(self.hits), self._page_size()))
 
     def _goto_page(self):
         try:
@@ -2871,6 +3018,7 @@ class Main(QMainWindow):
         self.user_id = self.user.user_id
         self.viewer.user_id = self.user_id
         self.viewer.show_ratings = self.user.show_ratings
+        self.viewer.is_admin = self.user.is_admin
         self.viewer._reload_ratings()
         self._keep_visible_image()
         self.run_search()

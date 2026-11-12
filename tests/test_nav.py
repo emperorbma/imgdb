@@ -17,11 +17,14 @@ def test_page_math():
     assert page_count(10) == 1
     assert page_count(11) == 2
     assert page_count(26) == 3
+    assert page_count(26, 20) == 2
     assert clamp_page(0, 25) == 1
     assert clamp_page(99, 25) == 3
+    assert clamp_page(99, 25, 20) == 2
     items = list(range(25))
     assert page_slice(items, 1) == list(range(10))
     assert page_slice(items, 3) == list(range(20, 25))
+    assert page_slice(items, 2, 20) == list(range(20, 25))
 
 
 def test_image_id_neighbors(dummy_bottle):

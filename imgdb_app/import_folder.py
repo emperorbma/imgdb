@@ -147,12 +147,40 @@ class ImportItem:
     tags: list[str]
 
 
+def _parse_extra_tags(extra_tags: Iterable[str] | str) -> list[str]:
+    if isinstance(extra_tags, str):
+        raw_parts = extra_tags.replace(",", " ").split()
+    else:
+        raw_parts = []
+        for item in extra_tags:
+            raw_parts.extend(str(item).replace(",", " ").split())
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_parts:
+        name = raw.strip().lower()
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        out.append(name)
+    return out
+
+
+def _with_extra_tags(tags: list[str], extra_tags: Iterable[str] | str) -> list[str]:
+    """Forced tags first, then path tags (deduped)."""
+    extras = _parse_extra_tags(extra_tags)
+    if not extras:
+        return list(tags)
+    seen = set(extras)
+    return extras + [t for t in tags if t not in seen]
+
+
 def plan_import(
     source: Path,
     *,
     tag_root: Path | None = None,
     skip_names: Iterable[str] = (),
     segment_checks: Iterable[tuple[str, bool]] | None = None,
+    extra_tags: Iterable[str] | str = (),
 ) -> list[ImportItem]:
     """Preview: each file and the tags it would get (no bottle writes)."""
     source = source.resolve()
@@ -166,7 +194,9 @@ def plan_import(
                 tags = path_tags(path, root, skip_names)
         except ValueError:
             continue
-        items.append(ImportItem(path=path, tags=tags))
+        items.append(
+            ImportItem(path=path, tags=_with_extra_tags(tags, extra_tags))
+        )
     return items
 
 
@@ -196,6 +226,7 @@ def import_folder(
     tag_root: Path | None = None,
     skip_names: Iterable[str] = (),
     segment_checks: Iterable[tuple[str, bool]] | None = None,
+    extra_tags: Iterable[str] | str = (),
     user_id: int = 2,
     on_duplicate: str = "skip",
     progress: ProgressCb | None = None,
@@ -205,8 +236,9 @@ def import_folder(
     Prefer ``segment_checks`` from the path-token checklist UI. Otherwise
     ``tag_root`` (default: ``source``) plus ``skip_names`` mask the path.
 
-    ``on_duplicate``: ``skip`` leaves existing rows alone; ``tag`` merges
-    path tags onto the existing image_id for that hash.
+    ``extra_tags`` are forced onto every imported file (in addition to path
+    tags). ``on_duplicate``: ``skip`` leaves existing rows alone; ``tag``
+    merges path/extra tags onto the existing image_id for that hash.
     """
     if on_duplicate not in ("skip", "tag"):
         raise ValueError("on_duplicate must be 'skip' or 'tag'")
@@ -215,6 +247,7 @@ def import_folder(
         tag_root=tag_root,
         skip_names=skip_names,
         segment_checks=segment_checks,
+        extra_tags=extra_tags,
     )
     result = ImportResult()
     total = len(items)

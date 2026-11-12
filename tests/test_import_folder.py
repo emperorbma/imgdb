@@ -98,6 +98,28 @@ def test_import_folder_adds_and_tags(dummy_bottle, tmp_path: Path):
     assert "studio" in names
 
 
+def test_import_forced_extra_tags(dummy_bottle, tmp_path: Path):
+    source = tmp_path / "In"
+    f = source / "studio" / "a.png"
+    _png(f)
+    planned = plan_import(
+        source,
+        segment_checks=[("studio", True)],
+        extra_tags="batch_a batch_b",
+    )
+    assert planned[0].tags[:2] == ["batch_a", "batch_b"]
+    assert "studio" in planned[0].tags
+    result = import_folder(
+        dummy_bottle,
+        source,
+        segment_checks=[("studio", True)],
+        extra_tags=["batch_a", "batch_b"],
+        user_id=1,
+    )
+    names = {t[3] for t in tags_for_image(dummy_bottle, result.added[0][1])}
+    assert names >= {"batch_a", "batch_b", "studio"}
+
+
 def test_import_folder_duplicate_skip_and_tag(dummy_bottle, tmp_path: Path):
     source = tmp_path / "In"
     f = source / "solo" / "a.png"
