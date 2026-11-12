@@ -10,8 +10,9 @@ Python `imgdb` lives here.
 | Original | Python now |
 | --- | --- |
 | `--base` / bottle | Yes (picker + `--base`) |
-| Tag search (AND, aliases) | Yes, one SQL query |
-| Search grid | Yes, thumbs (80 of hits), not 10 full originals |
+| Tag search (AND / OR `~` / NOT `-` / wildcards `*`; aliases) | Yes (yande.re-style subset) |
+| Meta search (`user:` `md5:` `rating:` `id:` `width:` `height:` `mpixels:` `ratio:` `ext:` `source:` `parent:` `order:`) | Yes (Tools → Search Help…; User Settings still filter ratings) |
+| Search grid | Yes, thumbs (paged; per-page size), not 10 full originals |
 | Tag tree by category color; memo edit; Save; click tag → search | Yes (new tags category none/0) |
 | Left/right page search; First/Last/Goto page; per-page size | Yes (←/→; 10/20/50/100) |
 | Tag tree context menu (search/copy/remove; admin rename/category) | Yes (viewer; tests) |
