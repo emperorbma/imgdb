@@ -191,6 +191,38 @@ def add_tags_to_image(
     return _tag_names_for_image(bottle, image_id)
 
 
+def resolve_existing_tag_id(bottle: Bottle, name: str) -> int | None:
+    """Resolve a canonical tag or alias to tag_id without creating rows."""
+    name = name.strip().lower()
+    if not name:
+        return None
+    row = bottle.conn.execute(
+        "SELECT tag_id FROM tag_aliases WHERE lower(alias)=?", (name,)
+    ).fetchone()
+    if row:
+        return int(row[0])
+    row = bottle.conn.execute(
+        "SELECT tag_id FROM tags WHERE tag_name=?", (name,)
+    ).fetchone()
+    return int(row[0]) if row else None
+
+
+def remove_tag_from_image(
+    bottle: Bottle, image_id: int, name: str
+) -> list[str]:
+    """Detach one tag (or alias target) from an image."""
+    tid = resolve_existing_tag_id(bottle, name)
+    if tid is None:
+        raise ValueError(f"tag {name.strip().lower()!r} not found")
+    bottle.conn.execute(
+        "DELETE FROM image_tags WHERE image_id=? AND tag_id=?",
+        (int(image_id), tid),
+    )
+    _recount_tags(bottle, {tid})
+    bottle.conn.commit()
+    return _tag_names_for_image(bottle, image_id)
+
+
 def save_image_tags(bottle: Bottle, image_id: int, text: str) -> list[str]:
     """Replace tags on an image. Space/comma separated names; aliases resolved."""
     tokens: list[str] = []

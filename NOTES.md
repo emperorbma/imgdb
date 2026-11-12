@@ -13,7 +13,9 @@ Python `imgdb` lives here.
 | Tag search (AND, aliases) | Yes, one SQL query |
 | Search grid | Yes, thumbs (80 of hits), not 10 full originals |
 | Tag tree by category color; memo edit; Save; click tag → search | Yes (new tags category none/0) |
-| Left/right page search; First/Last/Goto page | Yes (10/page) |
+| Left/right page search; First/Last/Goto page; per-page size | Yes (←/→; 10/20/50/100) |
+| Tag tree context menu (search/copy/remove; admin rename/category) | Yes (viewer; tests) |
+| Import forced extra tags for whole batch | Yes (Import Folder; tests) |
 | Image First/Last/Next/Prior, Go to ID; pane scales to fit; Actual size is 1:1 | Yes |
 | Image View keyboard (←/→, Home/End, Ctrl+G go-to, Ctrl+F search) | Yes (viewer shortcuts; tests) |
 | Image View zoom in/out/fit (Ctrl++/−/0, Ctrl+wheel); scrollbars when oversized | Yes (viewer; tests) |
