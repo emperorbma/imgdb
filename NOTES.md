@@ -19,10 +19,11 @@ Python `imgdb` lives here.
 | Image View zoom in/out/fit (Ctrl++/−/0, Ctrl+wheel); scrollbars when oversized | Yes (viewer; tests) |
 | Video overlay (pause, seek, volume; starts paused; Space toggles) | Yes (viewer; tests) |
 | Import folder (dir names → tags; path-token checklist + predictive preview) | Yes (Tools → Import Folder…; after Window; tests) |
+| Session last browse dir (import/save/add/replace; starts at `$HOME`) | Yes (tests) |
 | Open File (external viewer) | Yes (xdg-open / QDesktopServices) |
 | Add File (MD5, copy into `XX/<md5>`, dedup) | Yes (viewer + main; tests) |
 | Replace File | Yes (viewer; tests) |
-| Save File (export copy out) | Yes (viewer; `$HOME` + stem.ext suggestion; tests) |
+| Save File (export copy out) | Yes (viewer; session dir or `$HOME` + stem.ext; tests) |
 | Transfer to another bottle (copy/move; tag check; optional create tags) | Yes (viewer; tests) |
 | New bottle (empty catalog under library root; optional copy categories) | Yes (picker / File / transfer; tests) |
 | Rename bottle (folder + bottles.known; mid-dots OK, no leading dot) | Yes (File → Bottles → Rename Bottle…; tests) |

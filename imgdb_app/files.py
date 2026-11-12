@@ -190,8 +190,10 @@ def export_suggested_name(rec: dict) -> str:
 
 
 def export_suggested_path(rec: dict, directory: Path | None = None) -> Path:
-    """Default Save File path under ``directory`` (default: ``$HOME``)."""
-    base = Path.home() if directory is None else Path(directory)
+    """Default Save File path under ``directory`` (session last dir or ``$HOME``)."""
+    from .session_dirs import session_browse_dir
+
+    base = session_browse_dir() if directory is None else Path(directory)
     return base.expanduser() / export_suggested_name(rec)
 
 
