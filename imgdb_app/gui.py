@@ -113,6 +113,7 @@ from .nav import (
     prev_image_id,
 )
 from .search import (
+    SEARCH_HELP,
     remove_tag_from_image,
     resolve_existing_tag_id,
     save_image_tags,
@@ -2576,6 +2577,7 @@ class Main(QMainWindow):
 
         tools_menu = self.menuBar().addMenu("&Tools")
         tools_menu.addAction("Import Folder…", self._import_folder)
+        tools_menu.addAction("Search Help…", self._search_help)
 
         self.admin_menu = self.menuBar().addMenu("&Admin")
         editors = self.admin_menu.addMenu("Editors")
@@ -2608,16 +2610,23 @@ class Main(QMainWindow):
         v = QVBoxLayout(self.search_page)
         row = QHBoxLayout()
         self.search = QLineEdit()
-        self.search.setPlaceholderText("tags (AND), empty = recent")
+        self.search.setPlaceholderText(
+            "tags · -tag · ~a ~b · tag* · rating:safe · id:.. · order:…  (empty = recent)"
+        )
         self.search.returnPressed.connect(self.run_search)
         go = QPushButton("Search")
         go.clicked.connect(self.run_search)
+        help_btn = QPushButton("?")
+        help_btn.setMaximumWidth(32)
+        help_btn.setToolTip("Search cheatsheet")
+        help_btn.clicked.connect(self._search_help)
         switch = QPushButton("Bottle…")
         switch.clicked.connect(self.switch_bottle)
         add = QPushButton("Add File")
         add.clicked.connect(self.add_file)
         row.addWidget(self.search, 1)
         row.addWidget(go)
+        row.addWidget(help_btn)
         row.addWidget(add)
         row.addWidget(switch)
         v.addLayout(row)
@@ -2897,6 +2906,24 @@ class Main(QMainWindow):
     def _show_search_view(self):
         self.stack.setCurrentWidget(self.search_page)
         self.search.setFocus()
+
+    def _search_help(self) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Search Help")
+        dlg.resize(520, 560)
+        layout = QVBoxLayout(dlg)
+        text = QTextEdit()
+        text.setReadOnly(True)
+        text.setPlainText(SEARCH_HELP)
+        mono = text.font()
+        mono.setFamily("monospace")
+        text.setFont(mono)
+        layout.addWidget(text)
+        close = QDialogButtonBox(QDialogButtonBox.Close)
+        close.rejected.connect(dlg.reject)
+        close.accepted.connect(dlg.accept)
+        layout.addWidget(close)
+        dlg.exec_()
 
     def _search_tag(self, name: str) -> None:
         self.search.setText(name)

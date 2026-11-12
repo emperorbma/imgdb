@@ -258,6 +258,30 @@ def test_viewer_zoom_resets_on_image_change(qapp, dummy_bottle):
     _pump(qapp)
 
 
+def test_search_help_dialog(qapp, dummy_bottle, monkeypatch):
+    from PyQt5.QtWidgets import QDialog, QTextEdit
+
+    from imgdb_app.search import SEARCH_HELP
+
+    win = Main(dummy_bottle, _admin())
+    win.show()
+    _pump(qapp)
+    assert "rating:" in win.search.placeholderText()
+    seen: list[str] = []
+
+    def _fake_exec(self):
+        text = self.findChild(QTextEdit)
+        assert text is not None
+        seen.append(text.toPlainText())
+        return QDialog.Accepted
+
+    monkeypatch.setattr(QDialog, "exec_", _fake_exec)
+    win._search_help()
+    assert seen == [SEARCH_HELP]
+    win.close()
+    _pump(qapp)
+
+
 def test_tag_editor_filter_loads_lone_row(qapp, dummy_bottle):
     """Filter shrink to one row must refresh the form (same index 0)."""
     iid = dummy_bottle.conn.execute(
