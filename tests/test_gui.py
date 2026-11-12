@@ -32,6 +32,10 @@ def _admin() -> User:
     return User(user_id=1, name="Admin", is_admin=True, show_ratings="")
 
 
+def _user() -> User:
+    return User(user_id=2, name="Anonymous", is_admin=False, show_ratings="")
+
+
 def _pump(qapp, n: int = 20) -> None:
     for _ in range(n):
         qapp.processEvents()
@@ -46,9 +50,47 @@ def test_main_starts_on_image_view(qapp, dummy_bottle):
     win.show()
     _pump(qapp)
     assert win.stack.currentWidget() is win.viewer
+    assert win.viewer.catalog_visible()
+    assert win.catalog_act.isChecked()
     assert win.viewer.rec is not None
     assert int(win.viewer.rec["image_id"]) == first_image_id(dummy_bottle)
     win.close()
+    _pump(qapp)
+
+
+def test_non_admin_starts_on_search_without_catalog(qapp, dummy_bottle):
+    win = Main(dummy_bottle, _user())
+    win.show()
+    _pump(qapp)
+    assert win.stack.currentWidget() is win.search_page
+    assert not win.viewer.catalog_visible()
+    assert not win.catalog_act.isChecked()
+    win.catalog_act.trigger()
+    _pump(qapp)
+    assert win.viewer.catalog_visible()
+    assert win.stack.currentWidget() is win.viewer
+    win.close()
+    _pump(qapp)
+
+
+def test_viewer_exif_button_for_jpeg(qapp, dummy_bottle, tmp_path):
+    from imgdb_app.files import read_exif
+
+    src = tmp_path / "exif.jpg"
+    im = Image.new("RGB", (40, 30), (9, 9, 9))
+    exif = im.getexif()
+    exif[271] = "TestMake"
+    im.save(src, exif=exif)
+    assert read_exif(src)
+    iid = add_image(dummy_bottle, src)
+    rec = get_image(dummy_bottle, iid)
+    viewer = Viewer(dummy_bottle, rec, is_admin=True)
+    viewer.show()
+    _pump(qapp)
+    assert viewer.exif_btn.isEnabled()
+    assert "EXIF" in viewer.exif_btn.text()
+    assert "EXIF:" in viewer.info.text()
+    viewer.close()
     _pump(qapp)
 
 

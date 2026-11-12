@@ -12,6 +12,7 @@ from imgdb_app.files import (
     file_md5,
     find_hash,
     get_image,
+    read_exif,
     replace_image,
 )
 
@@ -108,3 +109,20 @@ def test_export_suggested_name_restores_extension():
         {"image_id": 1, "filename": "x", "ext": "png"}, directory=Path("/tmp")
     )
     assert path == Path("/tmp/x.png")
+
+
+def test_read_exif_empty_for_png_without_exif(tmp_path: Path):
+    src = _png(tmp_path / "plain.png", (1, 2, 3))
+    assert read_exif(src) == []
+
+
+def test_read_exif_returns_jpeg_tags(tmp_path: Path):
+    src = tmp_path / "cam.jpg"
+    im = Image.new("RGB", (32, 24), (10, 20, 30))
+    exif = im.getexif()
+    exif[271] = "imgdb-test-make"  # Make
+    exif[272] = "unit-cam"  # Model
+    im.save(src, exif=exif)
+    rows = dict(read_exif(src))
+    assert rows.get("Make") == "imgdb-test-make"
+    assert rows.get("Model") == "unit-cam"

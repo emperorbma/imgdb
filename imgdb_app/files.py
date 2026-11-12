@@ -30,6 +30,65 @@ def image_size(path: Path) -> tuple[int, int]:
         return 0, 0
 
 
+def _exif_value_text(value) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, bytes):
+        if not value:
+            return None
+        try:
+            text = value.decode("utf-8", errors="replace").strip("\x00").strip()
+        except Exception:
+            text = ""
+        if text and text.isprintable():
+            return text
+        return value.hex()
+    if isinstance(value, (list, tuple)):
+        parts = [_exif_value_text(v) for v in value]
+        parts = [p for p in parts if p]
+        return ", ".join(parts) if parts else None
+    text = str(value).strip()
+    return text or None
+
+
+def read_exif(path: Path) -> list[tuple[str, str]]:
+    """Return ``(tag, value)`` pairs from the file when EXIF is present."""
+    path = Path(path)
+    if not path.is_file():
+        return []
+    try:
+        from PIL import Image
+        from PIL.ExifTags import TAGS
+    except Exception:
+        return []
+    try:
+        with Image.open(path) as im:
+            raw = getattr(im, "getexif", lambda: None)()
+            if not raw:
+                return []
+            rows: list[tuple[str, str]] = []
+            seen: set[str] = set()
+            for tag_id, value in raw.items():
+                name = TAGS.get(tag_id, f"Tag {tag_id}")
+                text = _exif_value_text(value)
+                if text is None:
+                    continue
+                # Skip bulky maker blobs and duplicates.
+                if name in ("MakerNote", "PrintImageMatching", "UserComment") and len(
+                    text
+                ) > 120:
+                    text = f"({len(text)} chars)"
+                key = name
+                if key in seen:
+                    continue
+                seen.add(key)
+                rows.append((name, text))
+            rows.sort(key=lambda r: r[0].lower())
+            return rows
+    except Exception:
+        return []
+
+
 def ext_of(path: Path) -> str:
     return path.suffix.lstrip(".").lower()[:8]
 

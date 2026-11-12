@@ -91,6 +91,7 @@ from .files import (
     export_suggested_path,
     get_image,
     open_external,
+    read_exif,
     replace_image,
     set_image_rating,
 )
@@ -580,6 +581,31 @@ class VideoHost(QWidget):
         super().keyPressEvent(event)
 
 
+class ExifDialog(QDialog):
+    """Read-only EXIF table for one media file."""
+
+    def __init__(self, path: Path, rows: list[tuple[str, str]], parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"EXIF — {path.name}")
+        self.resize(560, 480)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(str(path)))
+        table = QTableWidget(len(rows), 2)
+        table.setHorizontalHeaderLabels(["Tag", "Value"])
+        table.setEditTriggers(QTableWidget.NoEditTriggers)
+        table.verticalHeader().setVisible(False)
+        table.horizontalHeader().setStretchLastSection(True)
+        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        for r, (name, value) in enumerate(rows):
+            table.setItem(r, 0, QTableWidgetItem(name))
+            table.setItem(r, 1, QTableWidgetItem(value))
+        layout.addWidget(table, 1)
+        close = QDialogButtonBox(QDialogButtonBox.Close)
+        close.rejected.connect(self.reject)
+        close.accepted.connect(self.accept)
+        layout.addWidget(close)
+
+
 class Viewer(QWidget):
     def __init__(
         self,
@@ -592,6 +618,7 @@ class Viewer(QWidget):
         on_changed=None,
         show_ratings: str = "",
         is_admin: bool = False,
+        catalog_visible: bool | None = None,
     ):
         super().__init__(parent)
         self.bottle = bottle
@@ -610,26 +637,60 @@ class Viewer(QWidget):
         self._scroll: QScrollArea | None = None
         self._fit_pending = False
         self._zoom = 1.0
+        self._exif_rows: list[tuple[str, str]] = []
+        self._exif_path: Path | None = None
+        self._on_catalog_toggled = None
         self.setFocusPolicy(Qt.StrongFocus)
 
-        split = QSplitter(Qt.Horizontal)
-        left = QWidget()
-        left_l = QVBoxLayout(left)
-        left_l.setContentsMargins(0, 0, 0, 0)
+        self.split = QSplitter(Qt.Horizontal)
+
+        # Optional catalog: tags + image-id navigation (admin-oriented).
+        self.catalog = QWidget()
+        catalog_l = QVBoxLayout(self.catalog)
+        catalog_l.setContentsMargins(0, 0, 0, 0)
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
         self.tree.setRootIsDecorated(True)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._tag_context_menu)
         self.tree.itemClicked.connect(self._tree_click)
-        left_l.addWidget(self.tree, 1)
+        catalog_l.addWidget(self.tree, 1)
         self.tag_edit = QTextEdit()
         self.tag_edit.setMaximumHeight(70)
         self.tag_edit.setPlaceholderText("space-separated names (same as old memo)")
-        left_l.addWidget(self.tag_edit)
+        catalog_l.addWidget(self.tag_edit)
         save = QPushButton("Save tags")
         save.clicked.connect(self._save_tags)
-        left_l.addWidget(save)
+        catalog_l.addWidget(save)
+        goto_row = QHBoxLayout()
+        self.goto_edit = QLineEdit()
+        self.goto_edit.setPlaceholderText("id")
+        self.goto_edit.setToolTip("Go to image id (Ctrl+G)")
+        self.goto_edit.returnPressed.connect(self._goto_id)
+        goto_btn = QPushButton("Go to")
+        goto_btn.setToolTip("Go to image id (Ctrl+G)")
+        goto_btn.clicked.connect(self._goto_id)
+        goto_row.addWidget(self.goto_edit)
+        goto_row.addWidget(goto_btn)
+        catalog_l.addLayout(goto_row)
+        nav = QHBoxLayout()
+        for cap, slot, tip in (
+            ("First", self._first, "First image (Home)"),
+            ("Prior", self._prior, "Prior image (Left)"),
+            ("Next", self._next, "Next image (Right)"),
+            ("Last", self._last, "Last image (End)"),
+        ):
+            b = QPushButton(cap)
+            b.setToolTip(tip)
+            b.clicked.connect(slot)
+            nav.addWidget(b)
+        catalog_l.addLayout(nav)
+        self.split.addWidget(self.catalog)
+
+        # Always-visible tools beside the media pane.
+        tools = QWidget()
+        tools_l = QVBoxLayout(tools)
+        tools_l.setContentsMargins(0, 0, 0, 0)
         for caption, slot in (
             ("Add File", self._add_file),
             ("Replace File", self._replace_file),
@@ -639,7 +700,7 @@ class Viewer(QWidget):
         ):
             b = QPushButton(caption)
             b.clicked.connect(slot)
-            left_l.addWidget(b)
+            tools_l.addWidget(b)
         self.actual = QCheckBox("Actual size")
         self.actual.setChecked(False)
         self.actual.setToolTip(
@@ -647,7 +708,7 @@ class Viewer(QWidget):
             "Off uses fit-to-pane as the 100% zoom baseline."
         )
         self.actual.toggled.connect(self._actual_toggled)
-        left_l.addWidget(self.actual)
+        tools_l.addWidget(self.actual)
         zoom_row = QHBoxLayout()
         zoom_out = QPushButton("−")
         zoom_out.setFixedWidth(32)
@@ -668,52 +729,60 @@ class Viewer(QWidget):
         zoom_row.addWidget(fit_btn)
         zoom_row.addWidget(self.zoom_label)
         zoom_row.addStretch(1)
-        left_l.addLayout(zoom_row)
-        goto_row = QHBoxLayout()
-        self.goto_edit = QLineEdit()
-        self.goto_edit.setPlaceholderText("id")
-        self.goto_edit.setToolTip("Go to image id (Ctrl+G)")
-        self.goto_edit.returnPressed.connect(self._goto_id)
-        goto_btn = QPushButton("Go to")
-        goto_btn.setToolTip("Go to image id (Ctrl+G)")
-        goto_btn.clicked.connect(self._goto_id)
-        goto_row.addWidget(self.goto_edit)
-        goto_row.addWidget(goto_btn)
-        left_l.addLayout(goto_row)
-        nav = QHBoxLayout()
-        for cap, slot, tip in (
-            ("First", self._first, "First image (Home)"),
-            ("Prior", self._prior, "Prior image (Left)"),
-            ("Next", self._next, "Next image (Right)"),
-            ("Last", self._last, "Last image (End)"),
-        ):
-            b = QPushButton(cap)
-            b.setToolTip(tip)
-            b.clicked.connect(slot)
-            nav.addWidget(b)
-        left_l.addLayout(nav)
+        tools_l.addLayout(zoom_row)
         self.rating = QComboBox()
         self.rating.currentIndexChanged.connect(self._rating_changed)
-        left_l.addWidget(self.rating)
+        tools_l.addWidget(self.rating)
         self._reload_ratings()
+        self.exif_btn = QPushButton("EXIF…")
+        self.exif_btn.setToolTip("Show EXIF metadata when the file has any")
+        self.exif_btn.clicked.connect(self._show_exif)
+        tools_l.addWidget(self.exif_btn)
         self.info = QLabel()
         self.info.setWordWrap(True)
-        left_l.addWidget(self.info)
-        split.addWidget(left)
+        tools_l.addWidget(self.info)
+        tools_l.addStretch(1)
+        tools.setMaximumWidth(180)
+        tools.setMinimumWidth(140)
 
         self.media = QWidget()
         self.media_l = QVBoxLayout(self.media)
         self.media_l.setContentsMargins(0, 0, 0, 0)
-        split.addWidget(self.media)
-        split.setStretchFactor(0, 0)
-        split.setStretchFactor(1, 1)
-        split.setSizes([220, 780])
+
+        right = QWidget()
+        right_l = QHBoxLayout(right)
+        right_l.setContentsMargins(0, 0, 0, 0)
+        right_l.setSpacing(6)
+        right_l.addWidget(tools)
+        right_l.addWidget(self.media, 1)
+        self.split.addWidget(right)
+        self.split.setStretchFactor(0, 0)
+        self.split.setStretchFactor(1, 1)
+        self.split.setSizes([220, 780])
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(split)
+        layout.addWidget(self.split)
         self._install_shortcuts()
+        show_catalog = is_admin if catalog_visible is None else catalog_visible
+        self.set_catalog_visible(show_catalog)
         self._show_rec(rec)
+
+    def catalog_visible(self) -> bool:
+        # Prefer isHidden(): isVisible() is False until the window is shown.
+        return not self.catalog.isHidden()
+
+    def set_catalog_visible(self, visible: bool) -> None:
+        visible = bool(visible)
+        if self.catalog_visible() == visible:
+            return
+        self.catalog.setVisible(visible)
+        if visible:
+            sizes = self.split.sizes()
+            if len(sizes) >= 2 and sizes[0] < 160:
+                self.split.setSizes([220, max(sizes[1], 780)])
+        if self._on_catalog_toggled is not None:
+            self._on_catalog_toggled(visible)
 
     def _typing(self) -> bool:
         w = QApplication.focusWidget()
@@ -750,8 +819,16 @@ class Viewer(QWidget):
         self._bind_shortcut(Qt.Key_Space, self._toggle_video_pause)
 
     def _focus_goto(self) -> None:
+        if not self.catalog_visible():
+            self.set_catalog_visible(True)
         self.goto_edit.setFocus()
         self.goto_edit.selectAll()
+
+    def _show_exif(self) -> None:
+        if not self._exif_rows or self._exif_path is None:
+            QMessageBox.information(self, "imgdb", "No EXIF metadata in this file.")
+            return
+        ExifDialog(self._exif_path, self._exif_rows, self).exec_()
 
     def _update_zoom_label(self) -> None:
         self.zoom_label.setText(f"{int(round(self._zoom * 100))}%")
@@ -839,6 +916,10 @@ class Viewer(QWidget):
         self._zoom = 1.0
         self._update_zoom_label()
         self._clear_media()
+        self._exif_rows = []
+        self._exif_path = None
+        self.exif_btn.setEnabled(False)
+        self.exif_btn.setText("EXIF…")
         if rec is None:
             self.goto_edit.clear()
             self.tree.clear()
@@ -851,10 +932,21 @@ class Viewer(QWidget):
         self._fill_tags()
         path = self.bottle.file_for(rec["hash"])
         ext = "." + str(rec["ext"]).lower().lstrip(".")
-        self.info.setText(
+        info_lines = [
             f"{rec.get('width')}x{rec.get('height')}  {rec.get('ext')}  "
-            f"{rec.get('filesize')} bytes\n{path}"
-        )
+            f"{rec.get('filesize')} bytes",
+            str(path),
+        ]
+        if path.is_file():
+            self._exif_path = path
+            self._exif_rows = read_exif(path)
+            if self._exif_rows:
+                self.exif_btn.setEnabled(True)
+                self.exif_btn.setText(f"EXIF ({len(self._exif_rows)})…")
+                info_lines.append(f"EXIF: {len(self._exif_rows)} tags")
+            else:
+                info_lines.append("EXIF: none")
+        self.info.setText("\n".join(info_lines))
         if not path.is_file():
             self.media_l.addWidget(QLabel(f"Missing file: {path}"))
             return
@@ -2574,6 +2666,14 @@ class Main(QMainWindow):
         window_menu = self.menuBar().addMenu("&Window")
         window_menu.addAction("Image View", self._show_image_view)
         window_menu.addAction("Search View", self._show_search_view)
+        window_menu.addSeparator()
+        self.catalog_act = window_menu.addAction("Tags & ID Panel")
+        self.catalog_act.setCheckable(True)
+        self.catalog_act.setChecked(user.is_admin)
+        self.catalog_act.setToolTip(
+            "Tag tree and image-id navigation (useful for Admin; optional for everyone)"
+        )
+        self.catalog_act.toggled.connect(self._toggle_catalog_panel)
 
         tools_menu = self.menuBar().addMenu("&Tools")
         tools_menu.addAction("Import Folder…", self._import_folder)
@@ -2604,7 +2704,9 @@ class Main(QMainWindow):
             on_changed=self.run_search,
             show_ratings=user.show_ratings,
             is_admin=user.is_admin,
+            catalog_visible=user.is_admin,
         )
+        self.viewer._on_catalog_toggled = self._sync_catalog_action
 
         self.search_page = QWidget()
         v = QVBoxLayout(self.search_page)
@@ -2686,7 +2788,21 @@ class Main(QMainWindow):
         self.page_size = PAGE_SIZE
         self._install_search_shortcuts()
         self.run_search()
-        self._show_image_view()
+        # Admins start on Image View with the catalog panel; others on Search.
+        if user.is_admin:
+            self._show_image_view()
+        else:
+            self._show_search_view()
+
+    def _toggle_catalog_panel(self, checked: bool) -> None:
+        self.viewer.set_catalog_visible(checked)
+        if checked:
+            self._show_image_view()
+
+    def _sync_catalog_action(self, visible: bool) -> None:
+        self.catalog_act.blockSignals(True)
+        self.catalog_act.setChecked(visible)
+        self.catalog_act.blockSignals(False)
 
     def _backup(self):
         try:
@@ -2734,6 +2850,8 @@ class Main(QMainWindow):
             self.user.is_admin = (row["is_admin"] or "N").upper() == "Y"
             self.viewer.show_ratings = self.user.show_ratings
             self.viewer.is_admin = self.user.is_admin
+            self.viewer.set_catalog_visible(self.user.is_admin)
+            self._sync_catalog_action(self.user.is_admin)
             self.admin_menu.menuAction().setVisible(self.user.is_admin)
             self.setWindowTitle(
                 f"imgdb — {self.bottle.base.name} ({self.user.name})"
@@ -3047,12 +3165,18 @@ class Main(QMainWindow):
         self.viewer.show_ratings = self.user.show_ratings
         self.viewer.is_admin = self.user.is_admin
         self.viewer._reload_ratings()
+        self.viewer.set_catalog_visible(self.user.is_admin)
+        self._sync_catalog_action(self.user.is_admin)
         self._keep_visible_image()
         self.run_search()
         self.admin_menu.menuAction().setVisible(self.user.is_admin)
         self.setWindowTitle(
             f"imgdb — {self.bottle.base.name} ({self.user.name})"
         )
+        if self.user.is_admin:
+            self._show_image_view()
+        else:
+            self._show_search_view()
 
 
 class UserSettingsDialog(QDialog):
