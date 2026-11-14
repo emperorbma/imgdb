@@ -1410,6 +1410,8 @@ class Viewer(QWidget):
         msg = f"Transferred as image #{result.dest_image_id} in {dlg.dest_bottle.base.name}."
         if result.created_tags:
             msg += "\nCreated tags: " + ", ".join(result.created_tags)
+        if result.created_categories:
+            msg += "\nCreated categories: " + ", ".join(result.created_categories)
         if result.deleted_source:
             msg += "\nRemoved from this bottle."
             nxt = next_image_id(
@@ -1454,7 +1456,9 @@ class TransferDialog(QDialog):
         self._reload_dests()
         self.delete_box = QCheckBox("Delete from current bottle after transfer")
         layout.addWidget(self.delete_box)
-        self.generate_box = QCheckBox("Create missing tags on destination")
+        self.generate_box = QCheckBox(
+            "Create missing tags (and categories) on destination"
+        )
         self.generate_box.setChecked(False)
         layout.addWidget(self.generate_box)
         self.status = QLabel()
@@ -1564,7 +1568,10 @@ class TransferDialog(QDialog):
                 lines.append("Those tags will be created.")
                 self.ok_btn.setEnabled(True)
             else:
-                lines.append("Enable “Create missing tags” or add them on the destination first.")
+                lines.append(
+                    "Enable “Create missing tags (and categories)” "
+                    "or add them on the destination first."
+                )
                 self.ok_btn.setEnabled(False)
         else:
             lines.append("All tags resolve on the destination.")

@@ -145,3 +145,166 @@ def test_transfer_resolves_dest_alias(two_bottles):
     assert plan.missing == []
     result = transfer_image(src, dest, iid)
     assert result.created_tags == []
+
+
+def _set_tag_category(
+    bottle: Bottle,
+    tag_name: str,
+    *,
+    singular: str,
+    plural: str,
+    orig_id: str,
+    color: str,
+) -> int:
+    next_id = int(
+        bottle.conn.execute(
+            "SELECT COALESCE(MAX(category_id), 0) + 1 FROM tag_categories"
+        ).fetchone()[0]
+    )
+    bottle.conn.execute(
+        """
+        INSERT INTO tag_categories (
+            category_id, display_singular, display_plural, orig_id, color
+        ) VALUES (?, ?, ?, ?, ?)
+        """,
+        (next_id, singular, plural, orig_id, color),
+    )
+    bottle.conn.execute(
+        "UPDATE tags SET category_id=? WHERE tag_name=?",
+        (next_id, tag_name),
+    )
+    bottle.conn.commit()
+    return next_id
+
+
+def test_transfer_creates_missing_category_with_tag(two_bottles):
+    src, dest, iid = two_bottles
+    src_cid = _set_tag_category(
+        src,
+        "alpha",
+        singular="Character",
+        plural="Characters",
+        orig_id="character",
+        color="#00ccff",
+    )
+    assert src_cid > 1
+    result = transfer_image(src, dest, iid, generate_tags=True)
+    assert "Character" in result.created_categories
+    dest_cat = dest.conn.execute(
+        """
+        SELECT category_id, display_singular, display_plural, orig_id, color
+        FROM tag_categories WHERE lower(display_singular)='character'
+        """
+    ).fetchone()
+    assert dest_cat is not None
+    assert dest_cat["display_plural"] == "Characters"
+    assert dest_cat["orig_id"] == "character"
+    assert dest_cat["color"] == "#00ccff"
+    row = dest.conn.execute(
+        "SELECT category_id FROM tags WHERE tag_name='alpha'"
+    ).fetchone()
+    assert int(row[0]) == int(dest_cat["category_id"])
+    # Uncategorized beta stays at 0.
+    beta = dest.conn.execute(
+        "SELECT category_id FROM tags WHERE tag_name='beta'"
+    ).fetchone()
+    assert int(beta[0]) == 0
+
+
+def test_transfer_reuses_existing_dest_category_by_name(two_bottles):
+    src, dest, iid = two_bottles
+    _set_tag_category(
+        src,
+        "alpha",
+        singular="Character",
+        plural="Characters",
+        orig_id="character",
+        color="#00ccff",
+    )
+    dest_cid = int(
+        dest.conn.execute(
+            "SELECT COALESCE(MAX(category_id), 0) + 1 FROM tag_categories"
+        ).fetchone()[0]
+    )
+    dest.conn.execute(
+        """
+        INSERT INTO tag_categories (
+            category_id, display_singular, display_plural, orig_id, color
+        ) VALUES (?, 'Character', 'Characters', 'character', '#ff0000')
+        """,
+        (dest_cid,),
+    )
+    dest.conn.commit()
+    result = transfer_image(src, dest, iid, generate_tags=True)
+    assert result.created_categories == []
+    row = dest.conn.execute(
+        "SELECT category_id FROM tags WHERE tag_name='alpha'"
+    ).fetchone()
+    assert int(row[0]) == dest_cid
+    # Existing dest color is left alone.
+    color = dest.conn.execute(
+        "SELECT color FROM tag_categories WHERE category_id=?", (dest_cid,)
+    ).fetchone()[0]
+    assert color == "#ff0000"
+
+
+def test_transfer_matches_category_by_orig_id(two_bottles):
+    src, dest, iid = two_bottles
+    _set_tag_category(
+        src,
+        "alpha",
+        singular="Character",
+        plural="Characters",
+        orig_id="character",
+        color="#00ccff",
+    )
+    dest_cid = int(
+        dest.conn.execute(
+            "SELECT COALESCE(MAX(category_id), 0) + 1 FROM tag_categories"
+        ).fetchone()[0]
+    )
+    dest.conn.execute(
+        """
+        INSERT INTO tag_categories (
+            category_id, display_singular, display_plural, orig_id, color
+        ) VALUES (?, 'Char', 'Chars', 'character', '#112233')
+        """,
+        (dest_cid,),
+    )
+    dest.conn.commit()
+    result = transfer_image(src, dest, iid, generate_tags=True)
+    assert result.created_categories == []
+    row = dest.conn.execute(
+        "SELECT category_id FROM tags WHERE tag_name='alpha'"
+    ).fetchone()
+    assert int(row[0]) == dest_cid
+
+
+def test_transfer_does_not_recategorize_existing_dest_tag(two_bottles, tmp_path):
+    src, dest, iid = two_bottles
+    _set_tag_category(
+        src,
+        "alpha",
+        singular="Character",
+        plural="Characters",
+        orig_id="character",
+        color="#00ccff",
+    )
+    other = add_image(dest, _solid_png(tmp_path / "seed2.png", (9, 9, 9)))
+    save_image_tags(dest, other, "alpha beta")
+    # Dest alpha stays uncategorized even though source alpha is Character.
+    before = int(
+        dest.conn.execute(
+            "SELECT category_id FROM tags WHERE tag_name='alpha'"
+        ).fetchone()[0]
+    )
+    assert before == 0
+    result = transfer_image(src, dest, iid, generate_tags=False)
+    assert result.created_tags == []
+    assert result.created_categories == []
+    after = int(
+        dest.conn.execute(
+            "SELECT category_id FROM tags WHERE tag_name='alpha'"
+        ).fetchone()[0]
+    )
+    assert after == 0
