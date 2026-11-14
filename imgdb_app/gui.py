@@ -618,7 +618,8 @@ class Viewer(QWidget):
         on_changed=None,
         show_ratings: str = "",
         is_admin: bool = False,
-        catalog_visible: bool | None = None,
+        id_nav_visible: bool | None = None,
+        catalog_visible: bool | None = None,  # alias for id_nav_visible
     ):
         super().__init__(parent)
         self.bottle = bottle
@@ -639,29 +640,33 @@ class Viewer(QWidget):
         self._zoom = 1.0
         self._exif_rows: list[tuple[str, str]] = []
         self._exif_path: Path | None = None
-        self._on_catalog_toggled = None
+        self._on_id_nav_toggled = None
         self.setFocusPolicy(Qt.StrongFocus)
 
         self.split = QSplitter(Qt.Horizontal)
 
-        # Optional catalog: tags + image-id navigation (admin-oriented).
-        self.catalog = QWidget()
-        catalog_l = QVBoxLayout(self.catalog)
-        catalog_l.setContentsMargins(0, 0, 0, 0)
+        # Tags stay available for everyone; ID navigation is optional.
+        left = QWidget()
+        left_l = QVBoxLayout(left)
+        left_l.setContentsMargins(0, 0, 0, 0)
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
         self.tree.setRootIsDecorated(True)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._tag_context_menu)
         self.tree.itemClicked.connect(self._tree_click)
-        catalog_l.addWidget(self.tree, 1)
+        left_l.addWidget(self.tree, 1)
         self.tag_edit = QTextEdit()
         self.tag_edit.setMaximumHeight(70)
         self.tag_edit.setPlaceholderText("space-separated names (same as old memo)")
-        catalog_l.addWidget(self.tag_edit)
+        left_l.addWidget(self.tag_edit)
         save = QPushButton("Save tags")
         save.clicked.connect(self._save_tags)
-        catalog_l.addWidget(save)
+        left_l.addWidget(save)
+
+        self.id_nav = QWidget()
+        id_l = QVBoxLayout(self.id_nav)
+        id_l.setContentsMargins(0, 0, 0, 0)
         goto_row = QHBoxLayout()
         self.goto_edit = QLineEdit()
         self.goto_edit.setPlaceholderText("id")
@@ -672,7 +677,7 @@ class Viewer(QWidget):
         goto_btn.clicked.connect(self._goto_id)
         goto_row.addWidget(self.goto_edit)
         goto_row.addWidget(goto_btn)
-        catalog_l.addLayout(goto_row)
+        id_l.addLayout(goto_row)
         nav = QHBoxLayout()
         for cap, slot, tip in (
             ("First", self._first, "First image (Home)"),
@@ -684,8 +689,9 @@ class Viewer(QWidget):
             b.setToolTip(tip)
             b.clicked.connect(slot)
             nav.addWidget(b)
-        catalog_l.addLayout(nav)
-        self.split.addWidget(self.catalog)
+        id_l.addLayout(nav)
+        left_l.addWidget(self.id_nav)
+        self.split.addWidget(left)
 
         # Always-visible tools beside the media pane.
         tools = QWidget()
@@ -764,25 +770,30 @@ class Viewer(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.split)
         self._install_shortcuts()
-        show_catalog = is_admin if catalog_visible is None else catalog_visible
-        self.set_catalog_visible(show_catalog)
+        if id_nav_visible is None:
+            id_nav_visible = catalog_visible
+        show_id_nav = is_admin if id_nav_visible is None else id_nav_visible
+        self.set_id_nav_visible(show_id_nav)
         self._show_rec(rec)
 
-    def catalog_visible(self) -> bool:
+    def id_nav_visible(self) -> bool:
         # Prefer isHidden(): isVisible() is False until the window is shown.
-        return not self.catalog.isHidden()
+        return not self.id_nav.isHidden()
+
+    # Back-compat aliases used by older call sites / tests.
+    def catalog_visible(self) -> bool:
+        return self.id_nav_visible()
+
+    def set_id_nav_visible(self, visible: bool) -> None:
+        visible = bool(visible)
+        if self.id_nav_visible() == visible:
+            return
+        self.id_nav.setVisible(visible)
+        if self._on_id_nav_toggled is not None:
+            self._on_id_nav_toggled(visible)
 
     def set_catalog_visible(self, visible: bool) -> None:
-        visible = bool(visible)
-        if self.catalog_visible() == visible:
-            return
-        self.catalog.setVisible(visible)
-        if visible:
-            sizes = self.split.sizes()
-            if len(sizes) >= 2 and sizes[0] < 160:
-                self.split.setSizes([220, max(sizes[1], 780)])
-        if self._on_catalog_toggled is not None:
-            self._on_catalog_toggled(visible)
+        self.set_id_nav_visible(visible)
 
     def _typing(self) -> bool:
         w = QApplication.focusWidget()
@@ -819,8 +830,8 @@ class Viewer(QWidget):
         self._bind_shortcut(Qt.Key_Space, self._toggle_video_pause)
 
     def _focus_goto(self) -> None:
-        if not self.catalog_visible():
-            self.set_catalog_visible(True)
+        if not self.id_nav_visible():
+            self.set_id_nav_visible(True)
         self.goto_edit.setFocus()
         self.goto_edit.selectAll()
 
@@ -2667,13 +2678,15 @@ class Main(QMainWindow):
         window_menu.addAction("Image View", self._show_image_view)
         window_menu.addAction("Search View", self._show_search_view)
         window_menu.addSeparator()
-        self.catalog_act = window_menu.addAction("Tags & ID Panel")
-        self.catalog_act.setCheckable(True)
-        self.catalog_act.setChecked(user.is_admin)
-        self.catalog_act.setToolTip(
-            "Tag tree and image-id navigation (useful for Admin; optional for everyone)"
+        self.id_nav_act = window_menu.addAction("ID Navigation")
+        self.id_nav_act.setCheckable(True)
+        self.id_nav_act.setChecked(user.is_admin)
+        self.id_nav_act.setToolTip(
+            "Go to image id and First/Prior/Next/Last (on by default for Admin)"
         )
-        self.catalog_act.toggled.connect(self._toggle_catalog_panel)
+        self.id_nav_act.toggled.connect(self._toggle_id_nav)
+        # Back-compat name for tests / older references.
+        self.catalog_act = self.id_nav_act
 
         tools_menu = self.menuBar().addMenu("&Tools")
         tools_menu.addAction("Import Folder…", self._import_folder)
@@ -2704,9 +2717,9 @@ class Main(QMainWindow):
             on_changed=self.run_search,
             show_ratings=user.show_ratings,
             is_admin=user.is_admin,
-            catalog_visible=user.is_admin,
+            id_nav_visible=user.is_admin,
         )
-        self.viewer._on_catalog_toggled = self._sync_catalog_action
+        self.viewer._on_id_nav_toggled = self._sync_id_nav_action
 
         self.search_page = QWidget()
         v = QVBoxLayout(self.search_page)
@@ -2788,21 +2801,27 @@ class Main(QMainWindow):
         self.page_size = PAGE_SIZE
         self._install_search_shortcuts()
         self.run_search()
-        # Admins start on Image View with the catalog panel; others on Search.
+        # Admins start on Image View with ID nav; others on Search (tags still shown).
         if user.is_admin:
             self._show_image_view()
         else:
             self._show_search_view()
 
-    def _toggle_catalog_panel(self, checked: bool) -> None:
-        self.viewer.set_catalog_visible(checked)
+    def _toggle_id_nav(self, checked: bool) -> None:
+        self.viewer.set_id_nav_visible(checked)
         if checked:
             self._show_image_view()
 
+    def _sync_id_nav_action(self, visible: bool) -> None:
+        self.id_nav_act.blockSignals(True)
+        self.id_nav_act.setChecked(visible)
+        self.id_nav_act.blockSignals(False)
+
+    def _toggle_catalog_panel(self, checked: bool) -> None:
+        self._toggle_id_nav(checked)
+
     def _sync_catalog_action(self, visible: bool) -> None:
-        self.catalog_act.blockSignals(True)
-        self.catalog_act.setChecked(visible)
-        self.catalog_act.blockSignals(False)
+        self._sync_id_nav_action(visible)
 
     def _backup(self):
         try:
@@ -2850,8 +2869,8 @@ class Main(QMainWindow):
             self.user.is_admin = (row["is_admin"] or "N").upper() == "Y"
             self.viewer.show_ratings = self.user.show_ratings
             self.viewer.is_admin = self.user.is_admin
-            self.viewer.set_catalog_visible(self.user.is_admin)
-            self._sync_catalog_action(self.user.is_admin)
+            self.viewer.set_id_nav_visible(self.user.is_admin)
+            self._sync_id_nav_action(self.user.is_admin)
             self.admin_menu.menuAction().setVisible(self.user.is_admin)
             self.setWindowTitle(
                 f"imgdb — {self.bottle.base.name} ({self.user.name})"
@@ -3165,8 +3184,8 @@ class Main(QMainWindow):
         self.viewer.show_ratings = self.user.show_ratings
         self.viewer.is_admin = self.user.is_admin
         self.viewer._reload_ratings()
-        self.viewer.set_catalog_visible(self.user.is_admin)
-        self._sync_catalog_action(self.user.is_admin)
+        self.viewer.set_id_nav_visible(self.user.is_admin)
+        self._sync_id_nav_action(self.user.is_admin)
         self._keep_visible_image()
         self.run_search()
         self.admin_menu.menuAction().setVisible(self.user.is_admin)

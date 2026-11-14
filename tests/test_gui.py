@@ -50,25 +50,30 @@ def test_main_starts_on_image_view(qapp, dummy_bottle):
     win.show()
     _pump(qapp)
     assert win.stack.currentWidget() is win.viewer
-    assert win.viewer.catalog_visible()
-    assert win.catalog_act.isChecked()
+    assert win.viewer.id_nav_visible()
+    assert win.id_nav_act.isChecked()
+    assert not win.viewer.tree.isHidden()
     assert win.viewer.rec is not None
     assert int(win.viewer.rec["image_id"]) == first_image_id(dummy_bottle)
     win.close()
     _pump(qapp)
 
 
-def test_non_admin_starts_on_search_without_catalog(qapp, dummy_bottle):
+def test_non_admin_keeps_tags_hides_id_nav(qapp, dummy_bottle):
     win = Main(dummy_bottle, _user())
     win.show()
     _pump(qapp)
     assert win.stack.currentWidget() is win.search_page
-    assert not win.viewer.catalog_visible()
-    assert not win.catalog_act.isChecked()
-    win.catalog_act.trigger()
+    assert not win.viewer.id_nav_visible()
+    assert not win.id_nav_act.isChecked()
+    # Tags remain part of Image View even when ID nav is off.
+    assert not win.viewer.tree.isHidden()
+    assert not win.viewer.tag_edit.isHidden()
+    win.id_nav_act.trigger()
     _pump(qapp)
-    assert win.viewer.catalog_visible()
+    assert win.viewer.id_nav_visible()
     assert win.stack.currentWidget() is win.viewer
+    assert not win.viewer.tree.isHidden()
     win.close()
     _pump(qapp)
 

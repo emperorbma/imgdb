@@ -13,7 +13,8 @@ Python `imgdb` lives here.
 | Tag search (AND / OR `~` / NOT `-` / wildcards `*`; aliases) | Yes (yande.re-style subset) |
 | Meta search (`user:` `md5:` `rating:` `id:` `width:` `height:` `mpixels:` `ratio:` `ext:` `source:` `parent:` `order:`) | Yes (Tools → Search Help…; User Settings still filter ratings) |
 | Search grid | Yes, thumbs (paged; per-page size), not 10 full originals |
-| Tag tree by category color; memo edit; Save; click tag → search | Yes (optional Tags & ID panel; on by default for Admin; Window menu toggle; new tags category none/0) |
+| Tag tree by category color; memo edit; Save; click tag → search | Yes (always on Image View; new tags category none/0) |
+| Image-id nav (Go to / First–Last) | Optional panel (Window → ID Navigation; on by default for Admin) |
 | Search as default front-end for non-admin | Yes (Admin still opens on Image View) |
 | EXIF metadata view | Yes (Image View EXIF… when present; Pillow) |
 | Left/right page search; First/Last/Goto page; per-page size | Yes (←/→; 10/20/50/100) |
