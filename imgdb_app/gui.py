@@ -96,7 +96,12 @@ from .files import (
     replace_image,
     set_image_rating,
 )
-from .session_dirs import remember_session_dir, session_browse_dir
+from .session_dirs import (
+    remember_session_dir,
+    remember_session_transfer_dest,
+    session_browse_dir,
+    session_transfer_dest,
+)
 from .import_folder import (
     import_folder,
     plan_import,
@@ -1484,6 +1489,7 @@ class TransferDialog(QDialog):
         cur = self._current_dest()
         if cur is not None and keep_select is None:
             current_path = cur.base.resolve()
+        remembered = session_transfer_dest()
         for b in self._dests:
             try:
                 b.close()
@@ -1496,7 +1502,8 @@ class TransferDialog(QDialog):
         select_index = -1
         root = library_root()
         for path in discover_bottles():
-            if path.resolve() == src_base:
+            resolved = path.resolve()
+            if resolved == src_base:
                 continue
             try:
                 b = Bottle(path)
@@ -1504,8 +1511,9 @@ class TransferDialog(QDialog):
                 continue
             self._dests.append(b)
             self.combo.addItem(_bottle_label(path, root), path)
-            target = keep_select or current_path
-            if target is not None and path.resolve() == target:
+            # Prefer explicit select, then current combo, then session last dest.
+            target = keep_select or current_path or remembered
+            if target is not None and resolved == target.resolve():
                 select_index = self.combo.count() - 1
         if select_index >= 0:
             self.combo.setCurrentIndex(select_index)
@@ -1622,6 +1630,7 @@ class TransferDialog(QDialog):
             QMessageBox.warning(self, "imgdb", str(exc))
             return
         self.dest_bottle = dest
+        remember_session_transfer_dest(dest.base)
         self._close_dests()
         self.accept()
 
