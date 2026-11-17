@@ -397,3 +397,51 @@ def test_video_overlay_controls(qapp, tmp_path):
     host.stop()
     host.close()
     _pump(qapp)
+
+
+def test_transfer_dialog_remembers_session_dest(qapp, tmp_path, monkeypatch):
+    from imgdb_app.bottle import create_bottle, save_master_settings
+    from imgdb_app.gui import TransferDialog
+    from imgdb_app.session_dirs import (
+        remember_session_transfer_dest,
+        reset_session_dir,
+        session_transfer_dest,
+    )
+
+    reset_session_dir()
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    cfg = tmp_path / "imgdb.master.ini"
+    monkeypatch.setenv("IMGDB_LIBRARY_ROOT", str(lib))
+    monkeypatch.setenv("IMGDB_MASTER_CONFIG", str(cfg))
+    save_master_settings(lib, ["src", "dest_a", "dest_b"], cfg)
+    src = create_bottle("src", root=lib)
+    dest_a = create_bottle("dest_a", root=lib)
+    dest_b = create_bottle("dest_b", root=lib)
+    dest_a_path = dest_a.base.resolve()
+    dest_b_path = dest_b.base.resolve()
+    dest_a.close()
+    dest_b.close()
+    png = tmp_path / "t.png"
+    Image.new("RGB", (4, 4), (1, 1, 1)).save(png)
+    iid = add_image(src, png)
+
+    # Without memory, first listed dest (dest_a) is selected.
+    dlg = TransferDialog(src, iid)
+    _pump(qapp)
+    assert dlg._current_dest() is not None
+    assert dlg._current_dest().base.resolve() == dest_a_path
+    dlg.reject()
+    _pump(qapp)
+
+    remember_session_transfer_dest(dest_b_path)
+    assert session_transfer_dest() == dest_b_path
+    dlg2 = TransferDialog(src, iid)
+    _pump(qapp)
+    assert dlg2._current_dest().base.resolve() == dest_b_path
+    dlg2.generate_box.setChecked(True)
+    dlg2._ok()
+    _pump(qapp)
+    assert session_transfer_dest() == dest_b_path
+    src.close()
+    reset_session_dir()
