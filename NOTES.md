@@ -17,6 +17,7 @@ Python `imgdb` lives here.
 | Image-id nav (Go to / First–Last) | Optional panel (Window → ID Navigation; on by default for Admin) |
 | Search as default front-end for non-admin | Yes (Admin still opens on Image View) |
 | EXIF metadata view | Yes (Image View EXIF… when present; Pillow) |
+| Image View info (original filename, size, hash, stored path) | Yes (matches Search label name; blob path secondary) |
 | Left/right page search; First/Last/Goto page; per-page size | Yes (←/→; 10/20/50/100) |
 | Tag tree context menu (search/copy/remove; admin rename/category) | Yes (viewer; tests) |
 | Import forced extra tags for whole batch | Yes (Import Folder; tests) |

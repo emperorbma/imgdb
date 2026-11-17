@@ -99,6 +99,24 @@ def test_viewer_exif_button_for_jpeg(qapp, dummy_bottle, tmp_path):
     _pump(qapp)
 
 
+def test_viewer_info_shows_original_filename(qapp, dummy_bottle, tmp_path):
+    src = tmp_path / "vacation_shot.png"
+    Image.new("RGB", (12, 8), (1, 2, 3)).save(src)
+    iid = add_image(dummy_bottle, src)
+    rec = get_image(dummy_bottle, iid)
+    viewer = Viewer(dummy_bottle, rec, is_admin=True)
+    viewer.show()
+    _pump(qapp)
+    text = viewer.info.text()
+    assert f"#{iid}  vacation_shot.png" in text
+    assert "hash " in text
+    assert "stored " in text
+    # Blob basename is the hash, not the original name.
+    assert not text.startswith(rec["hash"])
+    viewer.close()
+    _pump(qapp)
+
+
 def _show(qapp, viewer) -> None:
     viewer.resize(1000, 720)
     viewer.show()

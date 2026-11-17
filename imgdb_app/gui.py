@@ -88,6 +88,7 @@ from .files import (
     DuplicateHash,
     add_image,
     export_image,
+    export_suggested_name,
     export_suggested_path,
     get_image,
     open_external,
@@ -943,10 +944,14 @@ class Viewer(QWidget):
         self._fill_tags()
         path = self.bottle.file_for(rec["hash"])
         ext = "." + str(rec["ext"]).lower().lstrip(".")
+        # Prefer catalog original name (same idea as Search grid labels).
+        display_name = export_suggested_name(rec)
         info_lines = [
+            f"#{rec.get('image_id')}  {display_name}",
             f"{rec.get('width')}x{rec.get('height')}  {rec.get('ext')}  "
             f"{rec.get('filesize')} bytes",
-            str(path),
+            f"hash {rec.get('hash')}",
+            f"stored {path}",
         ]
         if path.is_file():
             self._exif_path = path
