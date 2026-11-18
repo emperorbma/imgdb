@@ -99,8 +99,10 @@ from .files import (
 from .session_dirs import (
     remember_session_dir,
     remember_session_transfer_dest,
+    remember_session_transfer_options,
     session_browse_dir,
     session_transfer_dest,
+    session_transfer_options,
 )
 from .import_folder import (
     import_folder,
@@ -1464,12 +1466,14 @@ class TransferDialog(QDialog):
         dest_row.addWidget(new_btn)
         layout.addLayout(dest_row)
         self._reload_dests()
+        delete_on, generate_on = session_transfer_options()
         self.delete_box = QCheckBox("Delete from current bottle after transfer")
+        self.delete_box.setChecked(delete_on)
         layout.addWidget(self.delete_box)
         self.generate_box = QCheckBox(
             "Create missing tags (and categories) on destination"
         )
-        self.generate_box.setChecked(False)
+        self.generate_box.setChecked(generate_on)
         layout.addWidget(self.generate_box)
         self.status = QLabel()
         self.status.setWordWrap(True)
@@ -1631,6 +1635,10 @@ class TransferDialog(QDialog):
             return
         self.dest_bottle = dest
         remember_session_transfer_dest(dest.base)
+        remember_session_transfer_options(
+            delete_source=self.delete_box.isChecked(),
+            generate_tags=self.generate_box.isChecked(),
+        )
         self._close_dests()
         self.accept()
 
