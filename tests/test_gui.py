@@ -404,8 +404,10 @@ def test_transfer_dialog_remembers_session_dest(qapp, tmp_path, monkeypatch):
     from imgdb_app.gui import TransferDialog
     from imgdb_app.session_dirs import (
         remember_session_transfer_dest,
+        remember_session_transfer_options,
         reset_session_dir,
         session_transfer_dest,
+        session_transfer_options,
     )
 
     reset_session_dir()
@@ -426,22 +428,29 @@ def test_transfer_dialog_remembers_session_dest(qapp, tmp_path, monkeypatch):
     Image.new("RGB", (4, 4), (1, 1, 1)).save(png)
     iid = add_image(src, png)
 
-    # Without memory, first listed dest (dest_a) is selected.
+    # Without memory, first listed dest (dest_a) is selected; checks off.
     dlg = TransferDialog(src, iid)
     _pump(qapp)
     assert dlg._current_dest() is not None
     assert dlg._current_dest().base.resolve() == dest_a_path
+    assert not dlg.delete_box.isChecked()
+    assert not dlg.generate_box.isChecked()
     dlg.reject()
     _pump(qapp)
 
     remember_session_transfer_dest(dest_b_path)
+    remember_session_transfer_options(delete_source=True, generate_tags=True)
     assert session_transfer_dest() == dest_b_path
+    assert session_transfer_options() == (True, True)
     dlg2 = TransferDialog(src, iid)
     _pump(qapp)
     assert dlg2._current_dest().base.resolve() == dest_b_path
-    dlg2.generate_box.setChecked(True)
+    assert dlg2.delete_box.isChecked()
+    assert dlg2.generate_box.isChecked()
+    dlg2.delete_box.setChecked(False)
     dlg2._ok()
     _pump(qapp)
     assert session_transfer_dest() == dest_b_path
+    assert session_transfer_options() == (False, True)
     src.close()
     reset_session_dir()

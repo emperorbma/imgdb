@@ -2,8 +2,8 @@
 
 - Browse directory: initial default ``$HOME``. After Import / Save / Add /
   Replace picks a path, later file dialogs open there.
-- Transfer destination: last bottle path chosen in Transfer, reused when that
-  bottle is still available (and is not the source).
+- Transfer: last destination bottle plus delete/generate checkbox states from
+  a successful Transfer, reused the next time the dialog opens.
 """
 
 from __future__ import annotations
@@ -12,13 +12,18 @@ from pathlib import Path
 
 _session_dir: Path | None = None
 _session_transfer_dest: Path | None = None
+_session_transfer_delete: bool | None = None
+_session_transfer_generate: bool | None = None
 
 
 def reset_session_dir() -> None:
-    """Test helper: clear remembered browse directory and transfer dest."""
+    """Test helper: clear remembered browse directory and transfer prefs."""
     global _session_dir, _session_transfer_dest
+    global _session_transfer_delete, _session_transfer_generate
     _session_dir = None
     _session_transfer_dest = None
+    _session_transfer_delete = None
+    _session_transfer_generate = None
 
 
 def session_browse_dir(*, fallback: Path | None = None) -> Path:
@@ -75,3 +80,25 @@ def remember_session_transfer_dest(path: Path | str | None) -> None:
     except OSError:
         p = p.absolute()
     _session_transfer_dest = p
+
+
+def session_transfer_options() -> tuple[bool, bool]:
+    """Last Transfer checkbox states: ``(delete_source, generate_tags)``.
+
+    Defaults to ``(False, False)`` until a successful transfer remembers them.
+    """
+    return (
+        bool(_session_transfer_delete) if _session_transfer_delete is not None else False,
+        bool(_session_transfer_generate)
+        if _session_transfer_generate is not None
+        else False,
+    )
+
+
+def remember_session_transfer_options(
+    *, delete_source: bool, generate_tags: bool
+) -> None:
+    """Remember Transfer delete/generate checkboxes for this session."""
+    global _session_transfer_delete, _session_transfer_generate
+    _session_transfer_delete = bool(delete_source)
+    _session_transfer_generate = bool(generate_tags)

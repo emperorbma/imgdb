@@ -4,9 +4,11 @@ from imgdb_app.files import export_suggested_path
 from imgdb_app.session_dirs import (
     remember_session_dir,
     remember_session_transfer_dest,
+    remember_session_transfer_options,
     reset_session_dir,
     session_browse_dir,
     session_transfer_dest,
+    session_transfer_options,
 )
 
 
@@ -44,3 +46,14 @@ def test_session_transfer_dest_remembers_path(tmp_path: Path):
     assert session_transfer_dest() == dest.resolve()
     reset_session_dir()
     assert session_transfer_dest() is None
+
+
+def test_session_transfer_options_default_and_remember():
+    reset_session_dir()
+    assert session_transfer_options() == (False, False)
+    remember_session_transfer_options(delete_source=True, generate_tags=True)
+    assert session_transfer_options() == (True, True)
+    remember_session_transfer_options(delete_source=False, generate_tags=True)
+    assert session_transfer_options() == (False, True)
+    reset_session_dir()
+    assert session_transfer_options() == (False, False)
