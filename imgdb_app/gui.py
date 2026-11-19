@@ -48,6 +48,7 @@ from .admin import (
     create_user,
     delete_alias,
     delete_rating,
+    delete_tag,
     delete_tag_category,
     list_aliases,
     list_ratings_detail,
@@ -1717,7 +1718,9 @@ class TagEditorDialog(QDialog):
             QLabel(
                 "Select a tag to edit its name and category. "
                 "Renaming onto an existing tag or alias merges images. "
-                "Aliases for the selected tag are listed below."
+                "Aliases for the selected tag are listed below. "
+                "Delete asks first, then removes the tag row, its aliases, "
+                "and its image links."
             )
         )
 
@@ -1756,6 +1759,9 @@ class TagEditorDialog(QDialog):
         save = QPushButton("Save name / category")
         save.clicked.connect(self._save)
         right_l.addWidget(save)
+        delete = QPushButton("Delete tag")
+        delete.clicked.connect(self._delete)
+        right_l.addWidget(delete)
 
         right_l.addWidget(QLabel("Aliases"))
         self.alias_list = QListWidget()
@@ -1885,6 +1891,51 @@ class TagEditorDialog(QDialog):
         else:
             self.status.setText(f"Saved {result['new_name']!r}.")
         self._reload_table()
+
+    def _delete(self) -> None:
+        if self._selected_id is None:
+            return
+        tag = self._selected_tag()
+        name = str((tag or {}).get("tag_name") or "").strip()
+        if not name:
+            name = self.name_edit.text().strip()
+        n_alias = len((tag or {}).get("aliases") or [])
+        n_links = int((tag or {}).get("count") or 0)
+        answer = QMessageBox.question(
+            self,
+            "imgdb",
+            (
+                f"Delete tag {name!r}?\n"
+                "This removes the tag row, "
+                f"{n_alias} alias(es), and {n_links} image link(s)."
+            ),
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return
+        try:
+            result = delete_tag(self.bottle, self._selected_id)
+        except Exception as exc:
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        self._selected_id = None
+        self.status.setText(
+            f"Deleted {result['tag_name']!r}: tag row, "
+            f"{result['aliases_removed']} alias(es), "
+            f"{result['links_removed']} image link(s)."
+        )
+        self._reload_table()
+
+    def _selected_tag(self) -> dict | None:
+        items = self.table.selectedItems()
+        if not items:
+            return None
+        head = self.table.item(items[0].row(), 0)
+        if head is None:
+            return None
+        tag = head.data(Qt.UserRole)
+        return tag if isinstance(tag, dict) else None
 
     def _add_alias(self) -> None:
         if self._selected_id is None:

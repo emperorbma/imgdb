@@ -351,6 +351,30 @@ def update_tag(
     return result
 
 
+def delete_tag(bottle: Bottle, tag_id: int) -> dict:
+    """Remove a tag row, its aliases, and its image_tags links."""
+    tid = int(tag_id)
+    row = bottle.conn.execute(
+        "SELECT tag_id, tag_name FROM tags WHERE tag_id=?", (tid,)
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"tag_id {tid} not found")
+    aliases = bottle.conn.execute(
+        "DELETE FROM tag_aliases WHERE tag_id=?", (tid,)
+    ).rowcount
+    links = bottle.conn.execute(
+        "DELETE FROM image_tags WHERE tag_id=?", (tid,)
+    ).rowcount
+    bottle.conn.execute("DELETE FROM tags WHERE tag_id=?", (tid,))
+    bottle.conn.commit()
+    return {
+        "tag_id": tid,
+        "tag_name": str(row["tag_name"]),
+        "aliases_removed": int(aliases or 0),
+        "links_removed": int(links or 0),
+    }
+
+
 def list_ratings_detail(bottle: Bottle) -> list[dict]:
     """Ratings rows with how many images currently use each id."""
     rows = bottle.conn.execute(
