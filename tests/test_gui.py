@@ -13,9 +13,10 @@ from PIL import Image
 
 from imgdb_app.auth import User
 from imgdb_app.files import add_image, get_image
+from imgdb_app.admin import upsert_alias
 from imgdb_app.gui import Main, TagEditorDialog, Viewer
 from imgdb_app.nav import first_image_id
-from imgdb_app.search import save_image_tags
+from imgdb_app.search import save_image_tags, tags_for_image
 
 
 @pytest.fixture(scope="module")
@@ -367,6 +368,101 @@ def test_tag_editor_filter_loads_lone_row(qapp, dummy_bottle):
     dlg._item_clicked(item)
     _pump(qapp)
     assert dlg.name_edit.text() == "zebra"
+    dlg.close()
+    _pump(qapp)
+
+
+def _select_tag(dlg: TagEditorDialog, name: str) -> None:
+    for i in range(dlg.table.rowCount()):
+        item = dlg.table.item(i, 0)
+        if item is not None and item.text() == name:
+            dlg.table.selectRow(i)
+            return
+    raise AssertionError(f"tag {name!r} not in editor table")
+
+
+def test_tag_editor_delete_confirms_then_removes(qapp, dummy_bottle, monkeypatch):
+    """No leaves the tag; Yes drops the row, aliases, and image links."""
+    from PyQt5.QtWidgets import QMessageBox, QPushButton
+
+    rows = dummy_bottle.conn.execute(
+        "SELECT image_id FROM images ORDER BY image_id"
+    ).fetchall()
+    a_id, b_id = int(rows[0][0]), int(rows[1][0])
+    save_image_tags(dummy_bottle, a_id, "gone stay")
+    save_image_tags(dummy_bottle, b_id, "gone")
+    upsert_alias(dummy_bottle, "bye", "gone")
+    gone_id = int(
+        dummy_bottle.conn.execute(
+            "SELECT tag_id FROM tags WHERE tag_name='gone'"
+        ).fetchone()[0]
+    )
+    dlg = TagEditorDialog(dummy_bottle)
+    dlg.show()
+    _pump(qapp)
+    delete_btn = next(
+        b for b in dlg.findChildren(QPushButton) if b.text() == "Delete tag"
+    )
+    seen: list[str] = []
+
+    def _answer_no(*args, **kwargs):
+        text = args[2] if len(args) > 2 else kwargs.get("text", "")
+        seen.append(str(text))
+        return QMessageBox.No
+
+    monkeypatch.setattr(QMessageBox, "question", _answer_no)
+    _select_tag(dlg, "gone")
+    _pump(qapp)
+    assert dlg.name_edit.text() == "gone"
+    delete_btn.click()
+    _pump(qapp)
+    assert seen and "gone" in seen[-1]
+    assert "tag row" in seen[-1]
+    assert "1 alias" in seen[-1]
+    assert "2 image link" in seen[-1]
+    still = dummy_bottle.conn.execute(
+        "SELECT 1 FROM tags WHERE tag_name='gone'"
+    ).fetchone()
+    assert still is not None
+    assert [t[3] for t in tags_for_image(dummy_bottle, a_id)] == ["gone", "stay"]
+
+    def _answer_yes(*args, **kwargs):
+        text = args[2] if len(args) > 2 else kwargs.get("text", "")
+        seen.append(str(text))
+        return QMessageBox.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", _answer_yes)
+    delete_btn.click()
+    _pump(qapp)
+    assert "Deleted 'gone'" in dlg.status.text()
+    assert (
+        dummy_bottle.conn.execute(
+            "SELECT 1 FROM tags WHERE tag_name='gone'"
+        ).fetchone()
+        is None
+    )
+    assert (
+        dummy_bottle.conn.execute(
+            "SELECT 1 FROM tag_aliases WHERE alias='bye'"
+        ).fetchone()
+        is None
+    )
+    assert (
+        dummy_bottle.conn.execute(
+            "SELECT 1 FROM image_tags WHERE tag_id=?", (gone_id,)
+        ).fetchone()
+        is None
+    )
+    assert [t[3] for t in tags_for_image(dummy_bottle, a_id)] == ["stay"]
+    assert tags_for_image(dummy_bottle, b_id) == []
+    assert dummy_bottle.conn.execute("SELECT COUNT(*) FROM images").fetchone()[0] == 2
+    names = [
+        dlg.table.item(i, 0).text()
+        for i in range(dlg.table.rowCount())
+        if dlg.table.item(i, 0) is not None
+    ]
+    assert "gone" not in names
+    assert "stay" in names
     dlg.close()
     _pump(qapp)
 

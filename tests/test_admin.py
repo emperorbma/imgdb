@@ -7,6 +7,7 @@ from imgdb_app.admin import (
     create_user,
     delete_alias,
     delete_rating,
+    delete_tag,
     delete_tag_category,
     list_aliases,
     list_ratings_detail,
@@ -161,6 +162,56 @@ def test_update_tag_sets_category(dummy_bottle):
     row = next(r for r in list_tags(dummy_bottle) if r["tag_id"] == tid)
     assert row["category_id"] == 0
     assert row["category_name"] == ""
+
+
+def test_delete_tag_removes_row_aliases_and_links(dummy_bottle):
+    rows = dummy_bottle.conn.execute(
+        "SELECT image_id FROM images ORDER BY image_id"
+    ).fetchall()
+    a_id, b_id = int(rows[0][0]), int(rows[1][0])
+    save_image_tags(dummy_bottle, a_id, "dropme keep")
+    save_image_tags(dummy_bottle, b_id, "dropme")
+    upsert_alias(dummy_bottle, "nick", "dropme")
+    tid = int(
+        dummy_bottle.conn.execute(
+            "SELECT tag_id FROM tags WHERE tag_name='dropme'"
+        ).fetchone()[0]
+    )
+    result = delete_tag(dummy_bottle, tid)
+    assert result["tag_id"] == tid
+    assert result["tag_name"] == "dropme"
+    assert result["aliases_removed"] == 1
+    assert result["links_removed"] == 2
+    assert (
+        dummy_bottle.conn.execute(
+            "SELECT 1 FROM tags WHERE tag_id=?", (tid,)
+        ).fetchone()
+        is None
+    )
+    assert (
+        dummy_bottle.conn.execute(
+            "SELECT 1 FROM tag_aliases WHERE alias='nick' OR tag_id=?",
+            (tid,),
+        ).fetchone()
+        is None
+    )
+    assert (
+        dummy_bottle.conn.execute(
+            "SELECT 1 FROM image_tags WHERE tag_id=?", (tid,)
+        ).fetchone()
+        is None
+    )
+    assert [t[3] for t in tags_for_image(dummy_bottle, a_id)] == ["keep"]
+    assert tags_for_image(dummy_bottle, b_id) == []
+    assert (
+        dummy_bottle.conn.execute("SELECT COUNT(*) FROM images").fetchone()[0]
+        == 2
+    )
+    try:
+        delete_tag(dummy_bottle, tid)
+        raise AssertionError("missing tag should fail")
+    except ValueError as exc:
+        assert "not found" in str(exc)
 
 
 def test_ratings_editor_update_add_delete(dummy_bottle):
