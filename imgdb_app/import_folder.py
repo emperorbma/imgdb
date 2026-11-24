@@ -50,35 +50,33 @@ def iter_import_files(source: Path) -> list[Path]:
     return sorted(found)
 
 
-def sample_parent_for_checklist(source: Path) -> Path:
-    """Parent dir used to build the segment checklist (deepest media file)."""
-    source = source.resolve()
-    files = iter_import_files(source)
-    if files:
-        # Prefer a deeper path so subfolder tokens show up in the checklist.
-        return max(files, key=lambda p: len(p.parts)).parent.resolve()
-    return source
-
-
 def suggest_segment_checks(source: Path) -> list[tuple[str, bool]]:
     """Path tokens for the dialog checklist: ``(name, checked_by_default)``.
 
-    Segments at or above ``source`` default off (masked). Segments under
-    ``source`` (from a sample file path) default on (count as tags).
+    The directory the caller gave stays the root. Its own path segments
+    default off (masked). Every subdirectory name under that root is a tag
+    token and defaults on. Sibling folders are all listed — the checklist
+    is not rebuilt from the first or deepest child.
     """
     source = source.resolve()
     if not source.is_dir():
         raise NotADirectoryError(source)
-    sample_parent = sample_parent_for_checklist(source)
     source_parts = _dir_parts(source)
-    sample_parts = _dir_parts(sample_parent)
-    checks: list[tuple[str, bool]] = []
-    for i, name in enumerate(sample_parts):
-        under_source = i >= len(source_parts)
-        checks.append((name, under_source))
-    if not checks:
-        for name in source_parts:
-            checks.append((name, False))
+    checks: list[tuple[str, bool]] = [(name, False) for name in source_parts]
+    seen = {name.lower() for name in source_parts}
+    for path in iter_import_files(source):
+        try:
+            rel = path.parent.relative_to(source)
+        except ValueError:
+            continue
+        for part in rel.parts:
+            if part in (".", ".."):
+                continue
+            key = part.strip().lower()
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            checks.append((part, True))
     return checks
 
 
@@ -145,6 +143,7 @@ def tags_from_checklist(
 class ImportItem:
     path: Path
     tags: list[str]
+    include: bool = True
 
 
 def _parse_extra_tags(extra_tags: Iterable[str] | str) -> list[str]:
@@ -174,6 +173,20 @@ def _with_extra_tags(tags: list[str], extra_tags: Iterable[str] | str) -> list[s
     return extras + [t for t in tags if t not in seen]
 
 
+def _path_set(paths: Iterable[Path] | None) -> set[Path]:
+    found: set[Path] = set()
+    if paths is None:
+        return found
+    for raw in paths:
+        path = Path(raw).expanduser()
+        found.add(path)
+        try:
+            found.add(path.resolve())
+        except OSError:
+            pass
+    return found
+
+
 def plan_import(
     source: Path,
     *,
@@ -181,9 +194,16 @@ def plan_import(
     skip_names: Iterable[str] = (),
     segment_checks: Iterable[tuple[str, bool]] | None = None,
     extra_tags: Iterable[str] | str = (),
+    exclude_paths: Iterable[Path] | None = None,
 ) -> list[ImportItem]:
-    """Preview: each file and the tags it would get (no bottle writes)."""
+    """Preview: each file and the tags it would get (no bottle writes).
+
+    ``exclude_paths`` stay in the preview with ``include=False`` so the
+    caller can toggle them back on. ``source`` is the tag root unless
+    ``tag_root`` is set; subdirectory names are tags, not a new root.
+    """
     source = source.resolve()
+    excluded = _path_set(exclude_paths)
     items: list[ImportItem] = []
     for path in iter_import_files(source):
         try:
@@ -194,8 +214,16 @@ def plan_import(
                 tags = path_tags(path, root, skip_names)
         except ValueError:
             continue
+        try:
+            ident = path.resolve()
+        except OSError:
+            ident = path
         items.append(
-            ImportItem(path=path, tags=_with_extra_tags(tags, extra_tags))
+            ImportItem(
+                path=path,
+                tags=_with_extra_tags(tags, extra_tags),
+                include=ident not in excluded and path not in excluded,
+            )
         )
     return items
 
@@ -206,6 +234,8 @@ class ImportResult:
     tagged_existing: list[tuple[Path, int, list[str]]] = field(default_factory=list)
     skipped_dup: list[tuple[Path, int]] = field(default_factory=list)
     errors: list[tuple[Path, str]] = field(default_factory=list)
+    deleted_inputs: list[Path] = field(default_factory=list)
+    delete_errors: list[tuple[Path, str]] = field(default_factory=list)
 
     @property
     def added_count(self) -> int:
@@ -214,6 +244,116 @@ class ImportResult:
     @property
     def tagged_existing_count(self) -> int:
         return len(self.tagged_existing)
+
+
+@dataclass
+class DeleteInputsResult:
+    deleted: list[Path] = field(default_factory=list)
+    errors: list[tuple[Path, str]] = field(default_factory=list)
+
+
+def _is_inside(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+    except ValueError:
+        return False
+    return True
+
+
+def successful_input_paths(result: ImportResult) -> list[Path]:
+    """Input files safe to remove after a successful import.
+
+    Added files and existing rows that received tags are included. Skipped
+    duplicates stay. A path that also recorded an error (tags failed after
+    the copy, for example) stays.
+    """
+    failed: set[Path] = set()
+    for path, _msg in result.errors:
+        failed.add(path)
+        try:
+            failed.add(path.resolve())
+        except OSError:
+            pass
+    out: list[Path] = []
+    seen: set[Path] = set()
+    rows: list[Path] = [path for path, _iid, _tags in result.added]
+    rows.extend(path for path, _iid, _tags in result.tagged_existing)
+    for path in rows:
+        try:
+            ident = path.resolve()
+        except OSError:
+            ident = path
+        if path in failed or ident in failed or ident in seen:
+            continue
+        seen.add(ident)
+        out.append(path)
+    return out
+
+
+def delete_imported_inputs(
+    source: Path,
+    paths: Iterable[Path],
+    *,
+    protect_roots: Iterable[Path] = (),
+) -> DeleteInputsResult:
+    """Unlink imported input files that sit under ``source``.
+
+    Does not remove directories. Refuses anything outside ``source`` and
+    anything inside ``protect_roots`` (the open bottle). A symlink under
+    ``source`` is removed as the link; its target is not followed.
+    """
+    result = DeleteInputsResult()
+    path_list = [Path(p) for p in paths]
+    try:
+        source_r = source.expanduser().resolve()
+    except OSError as exc:
+        for path in path_list:
+            result.errors.append((path, str(exc)))
+        return result
+    protected: list[Path] = []
+    for raw in protect_roots:
+        root = Path(raw).expanduser()
+        try:
+            protected.append(root.resolve())
+        except OSError:
+            protected.append(root.absolute())
+    if any(source_r == root or _is_inside(source_r, root) for root in protected):
+        for path in path_list:
+            result.errors.append(
+                (path, "refusing to delete files inside a protected folder")
+            )
+        return result
+    for path in path_list:
+        try:
+            parent = path.parent.resolve()
+        except OSError as exc:
+            result.errors.append((path, str(exc)))
+            continue
+        leaf = parent / path.name
+        if not _is_inside(leaf, source_r):
+            result.errors.append(
+                (path, "refusing to delete a file outside the import folder")
+            )
+            continue
+        if any(leaf == root or _is_inside(leaf, root) for root in protected):
+            result.errors.append(
+                (path, "refusing to delete a file inside a protected folder")
+            )
+            continue
+        if not (leaf.is_symlink() or leaf.is_file()):
+            result.errors.append((path, "not a file"))
+            continue
+        try:
+            leaf.unlink()
+        except OSError as exc:
+            result.errors.append((path, str(exc)))
+            continue
+        result.deleted.append(leaf)
+    return result
+
+
+def _bottle_protect_roots(bottle: Bottle) -> list[Path]:
+    return [bottle.base, bottle.data_dir, bottle.images_dir, bottle.thumbs_dir]
 
 
 ProgressCb = Callable[[int, int, Path], None]
@@ -227,6 +367,9 @@ def import_folder(
     skip_names: Iterable[str] = (),
     segment_checks: Iterable[tuple[str, bool]] | None = None,
     extra_tags: Iterable[str] | str = (),
+    exclude_paths: Iterable[Path] | None = None,
+    delete_sources: bool = False,
+    protect_roots: Iterable[Path] = (),
     user_id: int = 2,
     on_duplicate: str = "skip",
     progress: ProgressCb | None = None,
@@ -235,20 +378,32 @@ def import_folder(
 
     Prefer ``segment_checks`` from the path-token checklist UI. Otherwise
     ``tag_root`` (default: ``source``) plus ``skip_names`` mask the path.
+    ``source`` stays the root; subdirectory names are tags.
 
     ``extra_tags`` are forced onto every imported file (in addition to path
-    tags). ``on_duplicate``: ``skip`` leaves existing rows alone; ``tag``
-    merges path/extra tags onto the existing image_id for that hash.
+    tags). ``exclude_paths`` are left out of the import. ``on_duplicate``:
+    ``skip`` leaves existing rows alone; ``tag`` merges path/extra tags onto
+    the existing image_id for that hash.
+
+    ``delete_sources`` defaults off. When set, input files that imported
+    successfully are unlinked after the copy. The open bottle is always
+    protected. The dialog leaves this off and asks before calling
+    ``delete_imported_inputs`` itself.
     """
     if on_duplicate not in ("skip", "tag"):
         raise ValueError("on_duplicate must be 'skip' or 'tag'")
-    items = plan_import(
-        source,
-        tag_root=tag_root,
-        skip_names=skip_names,
-        segment_checks=segment_checks,
-        extra_tags=extra_tags,
-    )
+    items = [
+        item
+        for item in plan_import(
+            source,
+            tag_root=tag_root,
+            skip_names=skip_names,
+            segment_checks=segment_checks,
+            extra_tags=extra_tags,
+            exclude_paths=exclude_paths,
+        )
+        if item.include
+    ]
     result = ImportResult()
     total = len(items)
     for i, item in enumerate(items, start=1):
@@ -279,4 +434,14 @@ def import_folder(
             result.added.append((item.path, new_id, []))
             continue
         result.added.append((item.path, new_id, applied))
+    if delete_sources:
+        roots = _bottle_protect_roots(bottle)
+        roots.extend(protect_roots)
+        deleted = delete_imported_inputs(
+            source,
+            successful_input_paths(result),
+            protect_roots=roots,
+        )
+        result.deleted_inputs = deleted.deleted
+        result.delete_errors = deleted.errors
     return result

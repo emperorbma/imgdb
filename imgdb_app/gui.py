@@ -106,8 +106,10 @@ from .session_dirs import (
     session_transfer_options,
 )
 from .import_folder import (
+    delete_imported_inputs,
     import_folder,
     plan_import,
+    successful_input_paths,
     suggest_segment_checks,
 )
 from .transfer import MissingTags, plan_transfer, transfer_image
@@ -2532,22 +2534,23 @@ class UsersEditorDialog(QDialog):
 class ImportFolderDialog(QDialog):
     """Pick a folder, tick path tokens that should become tags, preview, import."""
 
-    _PREVIEW_LIMIT = 80
-
     def __init__(self, bottle: Bottle, user_id: int = 2, parent=None):
         super().__init__(parent)
         self.bottle = bottle
         self.user_id = user_id
         self.result = None
         self._segment_boxes: list[QCheckBox] = []
+        self._excluded: set[Path] = set()
+        self._source_key: Path | None = None
         self.setWindowTitle("Import folder")
         self.resize(720, 560)
         layout = QVBoxLayout(self)
 
         layout.addWidget(
             QLabel(
-                "Import media under a folder. Check path segments that should "
-                "become tags; leave staging folders unchecked to mask them."
+                "Import media under a folder. That folder stays the root. "
+                "Check path segments that should become tags; subfolder names "
+                "are tag tokens. Uncheck a file in the preview to leave it out."
             )
         )
 
@@ -2579,6 +2582,16 @@ class ImportFolderDialog(QDialog):
         )
         layout.addWidget(self.dup_box)
 
+        self.delete_inputs_box = QCheckBox(
+            "Delete imported input files after a successful import"
+        )
+        self.delete_inputs_box.setChecked(False)
+        self.delete_inputs_box.setToolTip(
+            "Off by default. After a successful import, asks before "
+            "removing those source files. Files that failed stay."
+        )
+        layout.addWidget(self.delete_inputs_box)
+
         layout.addWidget(
             QLabel("Additional tags for every file (optional, space-separated):")
         )
@@ -2587,9 +2600,11 @@ class ImportFolderDialog(QDialog):
         self.extra_tags_edit.textChanged.connect(self._update_preview)
         layout.addWidget(self.extra_tags_edit)
 
-        layout.addWidget(QLabel("Predictive view (what would be imported):"))
-        self.preview = QTextEdit()
-        self.preview.setReadOnly(True)
+        layout.addWidget(
+            QLabel("Predictive view (uncheck a file to leave it out):")
+        )
+        self.preview = QListWidget()
+        self.preview.itemChanged.connect(self._preview_toggled)
         layout.addWidget(self.preview, 1)
 
         self.status = QLabel("")
@@ -2633,9 +2648,21 @@ class ImportFolderDialog(QDialog):
                 w.deleteLater()
         self._segment_boxes = []
 
+    def _remember_source(self, source: Path | None) -> None:
+        key: Path | None = None
+        if source is not None:
+            try:
+                key = source.resolve()
+            except OSError:
+                key = source
+        if key != self._source_key:
+            self._source_key = key
+            self._excluded.clear()
+
     def _reload_segments(self) -> None:
         self._clear_segments()
         source = self._source()
+        self._remember_source(source)
         if source is None:
             self.seg_row.addStretch(1)
             self._update_preview()
@@ -2663,37 +2690,98 @@ class ImportFolderDialog(QDialog):
         self.seg_row.addStretch(1)
         self._update_preview()
 
+    def _preview_root(self, source: Path) -> Path:
+        try:
+            return source.resolve()
+        except OSError:
+            return source
+
     def _update_preview(self, *_args) -> None:
         source = self._source()
+        self.preview.blockSignals(True)
+        self.preview.clear()
         if source is None:
-            self.preview.setPlainText("Choose a folder to scan.")
-            self.status.setText("")
+            self.preview.blockSignals(False)
+            self.status.setText("Choose a folder to scan.")
             return
         try:
             items = plan_import(
                 source,
                 segment_checks=self._segment_checks(),
                 extra_tags=self.extra_tags_edit.text(),
+                exclude_paths=self._excluded,
             )
         except Exception as exc:
-            self.preview.setPlainText(str(exc))
+            row = QListWidgetItem(str(exc))
+            row.setFlags(Qt.NoItemFlags)
+            self.preview.addItem(row)
+            self.preview.blockSignals(False)
             self.status.setText("")
             return
-        lines: list[str] = []
-        for item in items[: self._PREVIEW_LIMIT]:
+        root = self._preview_root(source)
+        if not items:
+            row = QListWidgetItem("(no media files found under this folder)")
+            row.setFlags(Qt.NoItemFlags)
+            self.preview.addItem(row)
+        for item in items:
             try:
-                rel = item.path.relative_to(source)
-            except ValueError:
+                rel = item.path.resolve().relative_to(root)
+            except (ValueError, OSError):
                 rel = item.path
             tag_s = " ".join(item.tags) if item.tags else "(no path tags)"
-            lines.append(f"{rel}  →  {tag_s}")
-        extra = len(items) - self._PREVIEW_LIMIT
-        if extra > 0:
-            lines.append(f"… and {extra} more")
-        if not lines:
-            lines.append("(no media files found under this folder)")
-        self.preview.setPlainText("\n".join(lines))
-        self.status.setText(f"{len(items)} file(s) would be imported into {self.bottle.base.name}.")
+            try:
+                ident = item.path.resolve()
+            except OSError:
+                ident = item.path
+            row = QListWidgetItem(f"{rel}  →  {tag_s}")
+            row.setFlags(
+                Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable
+            )
+            row.setCheckState(Qt.Checked if item.include else Qt.Unchecked)
+            row.setData(Qt.UserRole, str(ident))
+            self.preview.addItem(row)
+        self.preview.blockSignals(False)
+        self._refresh_count()
+
+    def _preview_toggled(self, item: QListWidgetItem) -> None:
+        raw = item.data(Qt.UserRole)
+        if not raw:
+            return
+        path = Path(str(raw))
+        try:
+            key = path.resolve()
+        except OSError:
+            key = path
+        if item.checkState() == Qt.Checked:
+            self._excluded.discard(key)
+            self._excluded.discard(path)
+        else:
+            self._excluded.add(key)
+        self._refresh_count()
+
+    def _selected_preview_paths(self) -> tuple[list[Path], list[Path]]:
+        """Return ``(included, excluded)`` paths from the preview checks."""
+        included: list[Path] = []
+        excluded: list[Path] = []
+        for i in range(self.preview.count()):
+            row = self.preview.item(i)
+            raw = row.data(Qt.UserRole)
+            if not raw:
+                continue
+            path = Path(str(raw))
+            if row.checkState() == Qt.Checked:
+                included.append(path)
+            else:
+                excluded.append(path)
+        return included, excluded
+
+    def _refresh_count(self) -> None:
+        included, excluded = self._selected_preview_paths()
+        total = len(included) + len(excluded)
+        self.status.setText(
+            f"{len(included)} of {total} file(s) would be imported "
+            f"into {self.bottle.base.name}."
+        )
 
     def _import(self):
         source = self._source()
@@ -2702,6 +2790,7 @@ class ImportFolderDialog(QDialog):
             return
         remember_session_dir(source)
         checks = self._segment_checks()
+        _included, excluded = self._selected_preview_paths()
         on_dup = "tag" if self.dup_box.isChecked() else "skip"
         self._buttons.setEnabled(False)
         self.status.setText("Importing…")
@@ -2712,6 +2801,7 @@ class ImportFolderDialog(QDialog):
                 source,
                 segment_checks=checks,
                 extra_tags=self.extra_tags_edit.text(),
+                exclude_paths=excluded,
                 user_id=self.user_id,
                 on_duplicate=on_dup,
             )
@@ -2720,6 +2810,7 @@ class ImportFolderDialog(QDialog):
             QMessageBox.warning(self, "imgdb", str(exc))
             return
         self.result = result
+        delete_note = self._maybe_delete_inputs(source, result)
         parts = [
             f"Added {result.added_count}",
             f"skipped duplicates {len(result.skipped_dup)}",
@@ -2728,8 +2819,48 @@ class ImportFolderDialog(QDialog):
             parts.append(f"tagged existing {result.tagged_existing_count}")
         if result.errors:
             parts.append(f"errors {len(result.errors)}")
+        if excluded:
+            parts.append(f"left out {len(excluded)}")
+        if delete_note:
+            parts.append(delete_note)
         QMessageBox.information(self, "imgdb", "; ".join(parts) + ".")
         self.accept()
+
+    def _maybe_delete_inputs(self, source: Path, result) -> str:
+        """Confirm, then delete inputs that imported. Empty when the option is off."""
+        if not self.delete_inputs_box.isChecked():
+            return ""
+        doomed = successful_input_paths(result)
+        if not doomed:
+            return "no input files deleted"
+        answer = QMessageBox.question(
+            self,
+            "imgdb",
+            (
+                f"Delete {len(doomed)} imported input file(s) under {source}?\n"
+                "Files that failed to import are kept. This cannot be undone."
+            ),
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return "input files kept"
+        deleted = delete_imported_inputs(
+            source,
+            doomed,
+            protect_roots=[
+                self.bottle.base,
+                self.bottle.data_dir,
+                self.bottle.images_dir,
+                self.bottle.thumbs_dir,
+            ],
+        )
+        result.deleted_inputs = deleted.deleted
+        result.delete_errors = deleted.errors
+        note = f"deleted {len(deleted.deleted)} input file(s)"
+        if deleted.errors:
+            note += f", delete errors {len(deleted.errors)}"
+        return note
 
 
 class Main(QMainWindow):

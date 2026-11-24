@@ -2,20 +2,23 @@ from pathlib import Path
 
 from PIL import Image
 
-from imgdb_app.files import get_image
+from imgdb_app.files import add_image, get_image
 from imgdb_app.import_folder import (
+    ImportResult,
+    delete_imported_inputs,
     import_folder,
     path_tags,
     plan_import,
+    successful_input_paths,
     suggest_segment_checks,
     tags_from_checklist,
 )
 from imgdb_app.search import tags_for_image
 
 
-def _png(path: Path) -> None:
+def _png(path: Path, color: tuple[int, int, int] = (1, 2, 3)) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    Image.new("RGB", (8, 8), (1, 2, 3)).save(path)
+    Image.new("RGB", (8, 8), color).save(path)
 
 
 def test_path_tags_masks_above_tag_root(tmp_path: Path):
@@ -152,3 +155,194 @@ def test_import_folder_duplicate_skip_and_tag(dummy_bottle, tmp_path: Path):
     _p, iid, names = tagged.tagged_existing[0]
     assert "in" in names
     assert "solo" in names
+
+
+def test_parent_directory_stays_root_and_subdirs_are_tokens(tmp_path: Path):
+    """A parent folder is the root. Every child folder is a tag token."""
+    parent = tmp_path / "incoming"
+    first = parent / "first_sub" / "a.png"
+    other = parent / "other" / "nested" / "b.png"
+    _png(first, (1, 1, 1))
+    _png(other, (2, 2, 2))
+    checks = suggest_segment_checks(parent)
+    names = [n for n, _ in checks]
+    by_name = {n: c for n, c in checks}
+    assert by_name["incoming"] is False
+    assert by_name["first_sub"] is True
+    assert by_name["other"] is True
+    assert by_name["nested"] is True
+    assert names.index("incoming") < names.index("first_sub")
+    assert names.index("incoming") < names.index("other")
+    items = plan_import(parent, segment_checks=checks)
+    by_rel = {str(i.path.relative_to(parent)): i.tags for i in items}
+    assert by_rel["first_sub/a.png"] == ["first_sub"]
+    assert by_rel["other/nested/b.png"] == ["other", "nested"]
+    # Masking a subdir token does not move the root onto that child.
+    masked = [(n, c and n != "first_sub") for n, c in checks]
+    planned = plan_import(parent, segment_checks=masked)
+    by_rel = {str(i.path.relative_to(parent)): i.tags for i in planned}
+    assert by_rel["first_sub/a.png"] == []
+    assert by_rel["other/nested/b.png"] == ["other", "nested"]
+    assert "incoming" not in by_rel["first_sub/a.png"]
+
+
+def test_files_directly_in_chosen_root_have_no_subdir_tags(tmp_path: Path):
+    source = tmp_path / "incoming"
+    _png(source / "a.png")
+    checks = suggest_segment_checks(source)
+    assert checks
+    assert all(not checked for _name, checked in checks)
+    assert dict(checks)["incoming"] is False
+    items = plan_import(source, segment_checks=checks)
+    assert items[0].tags == []
+    assert items[0].include is True
+
+
+def test_exclude_paths_leave_files_out(dummy_bottle, tmp_path: Path):
+    source = tmp_path / "incoming"
+    keep = source / "first_sub" / "keep.png"
+    leave = source / "other" / "leave.png"
+    _png(keep, (3, 3, 3))
+    _png(leave, (4, 4, 4))
+    checks = suggest_segment_checks(source)
+    planned = plan_import(source, segment_checks=checks, exclude_paths=[leave])
+    by_name = {i.path.name: i.include for i in planned}
+    assert by_name == {"keep.png": True, "leave.png": False}
+    result = import_folder(
+        dummy_bottle,
+        source,
+        segment_checks=checks,
+        exclude_paths=[leave],
+        delete_sources=True,
+        user_id=1,
+    )
+    assert result.added_count == 1
+    assert result.added[0][0].name == "keep.png"
+    assert not keep.exists()
+    assert leave.is_file()
+    names = {t[3] for t in tags_for_image(dummy_bottle, result.added[0][1])}
+    assert "first_sub" in names
+    assert "other" not in names
+
+
+def test_import_folder_does_not_delete_by_default(dummy_bottle, tmp_path: Path):
+    source = tmp_path / "incoming"
+    f = source / "solo" / "a.png"
+    _png(f, (5, 5, 5))
+    result = import_folder(
+        dummy_bottle,
+        source,
+        segment_checks=suggest_segment_checks(source),
+        user_id=1,
+    )
+    assert result.added_count == 1
+    assert f.is_file()
+    assert result.deleted_inputs == []
+
+
+def test_delete_sources_removes_added_keeps_failures(dummy_bottle, tmp_path, monkeypatch):
+    source = tmp_path / "incoming"
+    ok = source / "solo" / "ok.png"
+    bad = source / "solo" / "bad.png"
+    _png(ok, (6, 6, 6))
+    _png(bad, (7, 7, 7))
+
+    def flaky(bottle, src, user_id=2):
+        if Path(src).name == "bad.png":
+            raise RuntimeError("boom")
+        return add_image(bottle, src, user_id=user_id)
+
+    monkeypatch.setattr("imgdb_app.import_folder.add_image", flaky)
+    result = import_folder(
+        dummy_bottle,
+        source,
+        segment_checks=[("solo", True)],
+        delete_sources=True,
+        user_id=1,
+    )
+    assert result.added_count == 1
+    assert len(result.errors) == 1
+    assert not ok.exists()
+    assert bad.is_file()
+    assert result.delete_errors == []
+
+
+def test_delete_sources_keeps_skipped_duplicates(dummy_bottle, tmp_path: Path):
+    source = tmp_path / "incoming"
+    dup = source / "solo" / "dup.png"
+    fresh = source / "solo" / "fresh.png"
+    _png(dup, (8, 8, 8))
+    _png(fresh, (9, 9, 9))
+    import_folder(
+        dummy_bottle,
+        source,
+        segment_checks=[("solo", True)],
+        exclude_paths=[fresh],
+        user_id=1,
+    )
+    assert dup.is_file()
+    again = import_folder(
+        dummy_bottle,
+        source,
+        segment_checks=[("solo", True)],
+        on_duplicate="skip",
+        delete_sources=True,
+        user_id=1,
+    )
+    assert again.added_count == 1
+    assert len(again.skipped_dup) == 1
+    assert dup.is_file()
+    assert not fresh.exists()
+
+
+def test_successful_input_paths_skips_errors_and_duplicates():
+    ok = Path("/tmp/ok.png")
+    tagged = Path("/tmp/tagged.png")
+    dup = Path("/tmp/dup.png")
+    bad = Path("/tmp/bad.png")
+    partial = Path("/tmp/partial.png")
+    result = ImportResult(
+        added=[(ok, 1, ["a"]), (partial, 3, [])],
+        tagged_existing=[(tagged, 4, ["b"])],
+        skipped_dup=[(dup, 2)],
+        errors=[(bad, "nope"), (partial, "added as 3 but tags failed")],
+    )
+    assert successful_input_paths(result) == [ok, tagged]
+
+
+def test_delete_imported_inputs_refuses_outside_and_bottle(dummy_bottle, tmp_path: Path):
+    source = tmp_path / "incoming"
+    source.mkdir()
+    outside = tmp_path / "outside.png"
+    _png(outside, (7, 1, 1))
+    stored = dummy_bottle.conn.execute("SELECT hash FROM images LIMIT 1").fetchone()[0]
+    library_file = dummy_bottle.file_for(stored)
+    assert library_file.is_file()
+    refused = delete_imported_inputs(
+        source,
+        [outside, library_file],
+        protect_roots=[dummy_bottle.base, dummy_bottle.images_dir],
+    )
+    assert outside.is_file()
+    assert library_file.is_file()
+    assert refused.deleted == []
+    assert len(refused.errors) == 2
+
+    inside = dummy_bottle.base / "loose"
+    loose = inside / "a.png"
+    _png(loose, (7, 2, 2))
+    blocked = delete_imported_inputs(
+        inside, [loose], protect_roots=[dummy_bottle.base]
+    )
+    assert loose.is_file()
+    assert blocked.deleted == []
+    assert blocked.errors
+
+    target = tmp_path / "target.png"
+    _png(target, (7, 3, 3))
+    link = source / "link.png"
+    link.symlink_to(target)
+    removed = delete_imported_inputs(source, [link])
+    assert not link.exists()
+    assert target.is_file()
+    assert removed.deleted == [link]

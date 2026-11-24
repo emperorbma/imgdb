@@ -550,3 +550,118 @@ def test_transfer_dialog_remembers_session_dest(qapp, tmp_path, monkeypatch):
     assert session_transfer_options() == (False, True)
     src.close()
     reset_session_dir()
+
+
+def test_import_folder_root_toggles_and_delete_confirm(
+    qapp, dummy_bottle, tmp_path, monkeypatch
+):
+    """Parent stays the root, preview checks leave files out, delete asks first."""
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtWidgets import QMessageBox
+
+    from imgdb_app.gui import ImportFolderDialog
+    from imgdb_app.session_dirs import reset_session_dir
+
+    reset_session_dir()
+    infos: list[str] = []
+    questions: list[tuple[str, object]] = []
+    answers = [QMessageBox.No, QMessageBox.Yes]
+
+    def _info(*args, **kwargs):
+        text = args[2] if len(args) > 2 else kwargs.get("text", "")
+        infos.append(str(text))
+        return QMessageBox.Ok
+
+    def _question(*args, **kwargs):
+        text = args[2] if len(args) > 2 else kwargs.get("text", "")
+        default = args[4] if len(args) > 4 else kwargs.get("defaultButton")
+        questions.append((str(text), default))
+        return answers.pop(0)
+
+    monkeypatch.setattr(QMessageBox, "information", _info)
+    monkeypatch.setattr(QMessageBox, "question", _question)
+
+    parent = tmp_path / "incoming"
+    keep = parent / "first_sub" / "keep.png"
+    leave = parent / "other" / "leave.png"
+    keep.parent.mkdir(parents=True, exist_ok=True)
+    leave.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (8, 8), (11, 11, 11)).save(keep)
+    Image.new("RGB", (8, 8), (12, 12, 12)).save(leave)
+
+    dlg = ImportFolderDialog(dummy_bottle, user_id=1)
+    dlg.show()
+    _pump(qapp)
+    assert dlg.delete_inputs_box.isChecked() is False
+    dlg.path_edit.setText(str(parent))
+    dlg._reload_segments()
+    _pump(qapp)
+    by = {box.text(): box.isChecked() for box in dlg._segment_boxes}
+    assert by["incoming"] is False
+    assert by["first_sub"] is True
+    assert by["other"] is True
+    texts = [box.text() for box in dlg._segment_boxes]
+    assert texts.index("incoming") < texts.index("first_sub")
+    assert texts.index("incoming") < texts.index("other")
+    found = False
+    for i in range(dlg.preview.count()):
+        item = dlg.preview.item(i)
+        if item.text().startswith("other/leave.png"):
+            item.setCheckState(Qt.Unchecked)
+            found = True
+    assert found
+    assert "1 of 2" in dlg.status.text()
+    dlg._import()
+    _pump(qapp)
+    assert questions == []
+    assert keep.is_file() and leave.is_file()
+    names = [
+        row[0]
+        for row in dummy_bottle.conn.execute("SELECT filename FROM images")
+    ]
+    assert "keep.png" in names
+    assert "leave.png" not in names
+    assert infos and "left out 1" in infos[-1]
+    assert "Added 1" in infos[-1]
+    dlg.close()
+    _pump(qapp)
+
+    no_dir = tmp_path / "keep-inputs"
+    no_file = no_dir / "solo" / "no.png"
+    no_file.parent.mkdir(parents=True)
+    Image.new("RGB", (8, 8), (13, 13, 13)).save(no_file)
+    dlg_no = ImportFolderDialog(dummy_bottle, user_id=1)
+    dlg_no.path_edit.setText(str(no_dir))
+    dlg_no._reload_segments()
+    dlg_no.delete_inputs_box.setChecked(True)
+    dlg_no._import()
+    _pump(qapp)
+    assert questions and questions[-1][1] == QMessageBox.No
+    assert "Delete 1 imported input file" in questions[-1][0]
+    assert no_file.is_file()
+    assert "input files kept" in infos[-1]
+    dlg_no.close()
+    _pump(qapp)
+
+    yes_dir = tmp_path / "drop-inputs"
+    yes_file = yes_dir / "solo" / "yes.png"
+    yes_file.parent.mkdir(parents=True)
+    Image.new("RGB", (8, 8), (14, 14, 14)).save(yes_file)
+    dlg_yes = ImportFolderDialog(dummy_bottle, user_id=1)
+    dlg_yes.path_edit.setText(str(yes_dir))
+    dlg_yes._reload_segments()
+    dlg_yes.delete_inputs_box.setChecked(True)
+    dlg_yes._import()
+    _pump(qapp)
+    assert questions[-1][1] == QMessageBox.No
+    assert "Delete 1 imported input file" in questions[-1][0]
+    assert not yes_file.exists()
+    assert "deleted 1 input file" in infos[-1]
+    stored = dummy_bottle.conn.execute(
+        "SELECT hash FROM images WHERE filename='yes.png'"
+    ).fetchone()
+    assert stored is not None
+    assert dummy_bottle.file_for(stored[0]).is_file()
+    dlg_yes.close()
+    _pump(qapp)
+    reset_session_dir()
