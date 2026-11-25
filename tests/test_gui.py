@@ -467,6 +467,157 @@ def test_tag_editor_delete_confirms_then_removes(qapp, dummy_bottle, monkeypatch
     _pump(qapp)
 
 
+def _tool_button_labels(viewer) -> list[str]:
+    from PyQt5.QtWidgets import QPushButton
+
+    add = next(b for b in viewer.findChildren(QPushButton) if b.text() == "Add File")
+    layout = add.parent().layout()
+    labels = []
+    for i in range(layout.count()):
+        widget = layout.itemAt(i).widget()
+        if isinstance(widget, QPushButton):
+            labels.append(widget.text())
+    return labels
+
+
+def test_viewer_delete_confirms_then_removes(qapp, dummy_bottle, monkeypatch):
+    """No keeps the image. Yes drops that file, row, and links; the gap stays."""
+    from PyQt5.QtWidgets import QMessageBox, QPushButton
+
+    rows = dummy_bottle.conn.execute(
+        "SELECT image_id, hash, filename FROM images ORDER BY image_id"
+    ).fetchall()
+    first_id, first_hash, first_name = (int(rows[0][0]), rows[0][1], rows[0][2])
+    second_id, second_hash, second_name = (int(rows[1][0]), rows[1][1], rows[1][2])
+    save_image_tags(dummy_bottle, first_id, "solo shared")
+    save_image_tags(dummy_bottle, second_id, "shared")
+    dummy_bottle.conn.execute(
+        "INSERT INTO tags (tag_name, count, rating_id, category_id) "
+        "VALUES ('unused', 0, 1, 0)"
+    )
+    dummy_bottle.conn.commit()
+    first_path = dummy_bottle.file_for(first_hash)
+    second_path = dummy_bottle.file_for(second_hash)
+    thumb = dummy_bottle.thumb_for(first_hash)
+    thumb.parent.mkdir(parents=True, exist_ok=True)
+    thumb.write_bytes(b"thumb")
+    try:
+        seq_before = dummy_bottle.conn.execute(
+            "SELECT name, seq FROM sqlite_sequence ORDER BY name"
+        ).fetchall()
+    except Exception:
+        seq_before = []
+
+    changed: list[int] = []
+    rec = get_image(dummy_bottle, first_id)
+    viewer = Viewer(dummy_bottle, rec, on_changed=lambda: changed.append(1))
+    viewer.show()
+    _pump(qapp)
+    labels = _tool_button_labels(viewer)
+    assert labels[:6] == [
+        "Add File",
+        "Replace File",
+        "Save File",
+        "Transfer…",
+        "Open File",
+        "Delete",
+    ]
+    delete_btn = next(b for b in viewer.findChildren(QPushButton) if b.text() == "Delete")
+    add_btn = next(b for b in viewer.findChildren(QPushButton) if b.text() == "Add File")
+    assert delete_btn.parent() is add_btn.parent()
+
+    questions: list[tuple[str, object]] = []
+    answers = [QMessageBox.No, QMessageBox.Yes, QMessageBox.Yes]
+
+    def _question(*args, **kwargs):
+        text = args[2] if len(args) > 2 else kwargs.get("text", "")
+        default = args[4] if len(args) > 4 else kwargs.get("defaultButton")
+        questions.append((str(text), default))
+        return answers.pop(0)
+
+    monkeypatch.setattr(QMessageBox, "question", _question)
+    delete_btn.click()
+    _pump(qapp)
+    assert questions[-1][1] == QMessageBox.No
+    assert f"#{first_id}" in questions[-1][0]
+    assert first_name in questions[-1][0]
+    assert "image file" in questions[-1][0]
+    assert "tag links" in questions[-1][0]
+    assert int(viewer.rec["image_id"]) == first_id
+    assert first_path.is_file() and second_path.is_file() and thumb.is_file()
+    assert get_image(dummy_bottle, first_id) is not None
+    assert changed == []
+    assert [t[3] for t in tags_for_image(dummy_bottle, first_id)] == ["shared", "solo"]
+
+    delete_btn.click()
+    _pump(qapp)
+    assert questions[-1][1] == QMessageBox.No
+    assert int(viewer.rec["image_id"]) == second_id
+    assert viewer.rec["filename"] == second_name
+    assert get_image(dummy_bottle, first_id) is None
+    assert not first_path.exists()
+    assert not thumb.exists()
+    assert second_path.is_file()
+    assert get_image(dummy_bottle, second_id)["hash"] == second_hash
+    assert (
+        dummy_bottle.conn.execute(
+            "SELECT 1 FROM image_tags WHERE image_id=?", (first_id,)
+        ).fetchone()
+        is None
+    )
+    assert [t[3] for t in tags_for_image(dummy_bottle, second_id)] == ["shared"]
+    counts = {
+        name: count
+        for name, count in dummy_bottle.conn.execute(
+            "SELECT tag_name, count FROM tags"
+        )
+    }
+    assert counts["solo"] == 0
+    assert counts["shared"] == 1
+    assert counts["unused"] == 0
+    assert changed == [1]
+    ids = [
+        row[0]
+        for row in dummy_bottle.conn.execute(
+            "SELECT image_id FROM images ORDER BY image_id"
+        )
+    ]
+    assert ids == [second_id]
+    assert first_id not in ids
+    try:
+        seq_after = dummy_bottle.conn.execute(
+            "SELECT name, seq FROM sqlite_sequence ORDER BY name"
+        ).fetchall()
+    except Exception:
+        seq_after = []
+    assert seq_after == seq_before
+
+    delete_btn.click()
+    _pump(qapp)
+    assert viewer.rec is None
+    assert "No images in this bottle." in viewer.info.text()
+    assert get_image(dummy_bottle, second_id) is None
+    assert not second_path.exists()
+    counts = {
+        name: count
+        for name, count in dummy_bottle.conn.execute(
+            "SELECT tag_name, count FROM tags"
+        )
+    }
+    assert counts["solo"] == 0
+    assert counts["shared"] == 0
+    assert counts["unused"] == 0
+    assert {"solo", "shared", "unused"} <= set(counts)
+    assert dummy_bottle.conn.execute("SELECT COUNT(*) FROM images").fetchone()[0] == 0
+    assert (dummy_bottle.base / "imgdb.ini").is_file()
+    asked = len(questions)
+    delete_btn.click()
+    _pump(qapp)
+    assert len(questions) == asked
+    viewer.close()
+    _pump(qapp)
+
+
 def test_video_overlay_controls(qapp, tmp_path):
     pytest.importorskip("PyQt5.QtMultimedia")
     pytest.importorskip("PyQt5.QtMultimediaWidgets")
