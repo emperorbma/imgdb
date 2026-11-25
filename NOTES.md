@@ -34,6 +34,7 @@ Python `imgdb` lives here.
 | Replace File | Yes (viewer; tests) |
 | Save File (export copy out) | Yes (viewer; session dir or `$HOME` + stem.ext; tests) |
 | Transfer to another bottle (copy/move; tag check; optional create tags) | Yes (viewer; create also matches/creates categories; session last dest + checkboxes; tests) |
+| Delete current image (file, image row, image_tags links; tags and ID gaps stay) | Yes (Image View Delete; confirm Yes/No, default No; tests) |
 | New bottle (empty catalog under library root; optional copy categories) | Yes (picker / File / transfer; tests) |
 | Rename bottle (folder + bottles.known; mid-dots OK, no leading dot) | Yes (File → Bottles → Rename Bottle…; tests) |
 | Add bottle from path (register in gitignored imgdb.master.ini) | Yes (picker / File / transfer; tests) |

@@ -112,7 +112,7 @@ from .import_folder import (
     successful_input_paths,
     suggest_segment_checks,
 )
-from .transfer import MissingTags, plan_transfer, transfer_image
+from .transfer import MissingTags, delete_image, plan_transfer, transfer_image
 from .query import default_select_sql, list_tables, run_sql
 from .nav import (
     PAGE_SIZE,
@@ -714,6 +714,7 @@ class Viewer(QWidget):
             ("Save File", self._export_file),
             ("Transfer…", self._transfer_file),
             ("Open File", self._open_file),
+            ("Delete", self._delete_image),
         ):
             b = QPushButton(caption)
             b.clicked.connect(slot)
@@ -1213,6 +1214,40 @@ class Viewer(QWidget):
             open_external(path)
         except Exception as exc:
             QMessageBox.warning(self, "imgdb", str(exc))
+
+    def _delete_image(self) -> None:
+        """Confirm, then drop only the current image from this bottle."""
+        if self.rec is None:
+            return
+        iid = int(self.rec["image_id"])
+        name = export_suggested_name(self.rec)
+        answer = QMessageBox.question(
+            self,
+            "imgdb",
+            (
+                f"Delete image #{iid} {name!r}?\n"
+                "This removes the image file, the image row, and its tag links."
+            ),
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return
+        try:
+            delete_image(self.bottle, iid)
+        except Exception as exc:
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        nxt = next_image_id(self.bottle, iid, self.show_ratings)
+        if nxt is None:
+            nxt = prev_image_id(self.bottle, iid, self.show_ratings)
+        rec = get_image(self.bottle, nxt) if nxt is not None else None
+        if rec is not None:
+            self._show_visible(rec)
+        else:
+            self._show_rec(None)
+        if self.on_changed:
+            self.on_changed()
 
     def _fill_tags(self):
         self.tree.clear()
