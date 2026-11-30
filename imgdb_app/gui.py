@@ -2936,7 +2936,6 @@ class Main(QMainWindow):
 
         tools_menu = self.menuBar().addMenu("&Tools")
         tools_menu.addAction("Import Folder…", self._import_folder)
-        tools_menu.addAction("Search Help…", self._search_help)
 
         self.admin_menu = self.menuBar().addMenu("&Admin")
         editors = self.admin_menu.addMenu("Editors")

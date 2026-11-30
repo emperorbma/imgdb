@@ -11,7 +11,7 @@ Python `imgdb` lives here.
 | --- | --- |
 | `--base` / bottle | Yes (picker + `--base`) |
 | Tag search (AND / OR `~` / NOT `-` / wildcards `*`; aliases) | Yes (yande.re-style subset) |
-| Meta search (`user:` `md5:` `rating:` `id:` `width:` `height:` `mpixels:` `ratio:` `ext:` `source:` `parent:` `order:`) | Yes (Tools → Search Help…; User Settings still filter ratings) |
+| Meta search (`user:` `md5:` `rating:` `id:` `width:` `height:` `mpixels:` `ratio:` `ext:` `source:` `parent:` `order:`) | Yes (Search screen ? button; User Settings still filter ratings) |
 | Search grid | Yes, thumbs (paged; per-page size), not 10 full originals |
 | Tag tree by category color; memo edit; Save; click tag → search | Yes (always on Image View; new tags category none/0) |
 | Image-id nav (Go to / First–Last) | Optional panel (Window → ID Navigation; on by default for Admin) |
