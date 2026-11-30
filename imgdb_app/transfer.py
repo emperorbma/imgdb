@@ -256,7 +256,7 @@ def transfer_image(
         """,
         (
             user_id,
-            (rec.get("filename") or "image")[:64],
+            rec.get("filename") or "image",
             int(rec.get("filesize") or dest_path.stat().st_size),
             rec["hash"],
             rec["ext"],
