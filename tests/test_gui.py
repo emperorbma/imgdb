@@ -325,7 +325,7 @@ def test_viewer_zoom_resets_on_image_change(qapp, dummy_bottle):
 
 
 def test_search_help_dialog(qapp, dummy_bottle, monkeypatch):
-    from PyQt5.QtWidgets import QDialog, QTextEdit
+    from PyQt5.QtWidgets import QDialog, QPushButton, QTextEdit
 
     from imgdb_app.search import SEARCH_HELP
 
@@ -333,16 +333,29 @@ def test_search_help_dialog(qapp, dummy_bottle, monkeypatch):
     win.show()
     _pump(qapp)
     assert "rating:" in win.search.placeholderText()
+    menu_texts = [
+        act.text().replace("&", "")
+        for top in win.menuBar().actions()
+        if top.menu() is not None
+        for act in top.menu().actions()
+    ]
+    assert "Search Help…" not in menu_texts
+    help_btn = next(
+        b for b in win.search_page.findChildren(QPushButton) if b.text() == "?"
+    )
+    assert help_btn.toolTip() == "Search cheatsheet"
     seen: list[str] = []
 
     def _fake_exec(self):
+        assert self.windowTitle() == "Search Help"
         text = self.findChild(QTextEdit)
         assert text is not None
         seen.append(text.toPlainText())
         return QDialog.Accepted
 
     monkeypatch.setattr(QDialog, "exec_", _fake_exec)
-    win._search_help()
+    help_btn.click()
+    _pump(qapp)
     assert seen == [SEARCH_HELP]
     win.close()
     _pump(qapp)
