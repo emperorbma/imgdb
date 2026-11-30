@@ -101,6 +101,29 @@ def test_import_folder_adds_and_tags(dummy_bottle, tmp_path: Path):
     assert "studio" in names
 
 
+def test_import_keeps_full_original_filename(dummy_bottle, tmp_path: Path):
+    """Directory path is not stored. The basename is stored unchanged."""
+    source = tmp_path / "In"
+    name = "夜 の.Shot.final." + ("n" * 70) + ".png"
+    assert " " in name
+    assert name.count(".") >= 3
+    assert len(name) > 64
+    path = source / "studio" / name
+    _png(path, (12, 34, 56))
+    result = import_folder(
+        dummy_bottle,
+        source,
+        segment_checks=[("studio", True)],
+        user_id=1,
+    )
+    assert result.added_count == 1
+    iid = result.added[0][1]
+    rec = get_image(dummy_bottle, iid)
+    assert rec is not None
+    assert rec["filename"] == name
+    assert rec["filename"] == path.name
+
+
 def test_import_forced_extra_tags(dummy_bottle, tmp_path: Path):
     source = tmp_path / "In"
     f = source / "studio" / "a.png"

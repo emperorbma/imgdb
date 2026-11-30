@@ -154,7 +154,7 @@ def add_image(bottle: Bottle, src: Path, user_id: int = 2) -> int:
             width, height, posted, locked, has_children, rating_id
         ) VALUES (?, '127.0.0.1', ?, ?, ?, ?, ?, ?, ?, 'N', 0, 1)
         """,
-        (user_id, src.name[:64], src.stat().st_size, file_hash, ext, width, height, posted),
+        (user_id, src.name, src.stat().st_size, file_hash, ext, width, height, posted),
     )
     bottle.conn.commit()
     new_id = int(cur.lastrowid)
@@ -209,7 +209,7 @@ def replace_image(bottle: Bottle, image_id: int, src: Path, user_id: int = 2) ->
         """,
         (
             user_id,
-            src.name[:64],
+            src.name,
             src.stat().st_size,
             new_hash,
             ext,
@@ -227,9 +227,10 @@ def replace_image(bottle: Bottle, image_id: int, src: Path, user_id: int = 2) ->
 
 
 def export_suggested_name(rec: dict) -> str:
-    """Filename for Save File: original stem when possible, always with ``.ext``.
+    """Filename for Save File: the stored name when it already ends in ``.ext``.
 
-    Stored ``filename`` is capped at 64 chars and often loses its extension.
+    Older rows may hold a name cut at 64 characters, which drops the extension.
+    Those still get ``.ext`` appended.
     """
     ext = str(rec.get("ext") or "bin").lstrip(".").lower() or "bin"
     raw = str(rec.get("filename") or "").strip()
