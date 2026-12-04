@@ -361,6 +361,116 @@ def test_search_help_dialog(qapp, dummy_bottle, monkeypatch):
     _pump(qapp)
 
 
+def _search_toolbar_labels(page) -> list[str]:
+    row = page.layout().itemAt(0).layout()
+    labels = []
+    for i in range(row.count()):
+        widget = row.itemAt(i).widget()
+        if widget is not None and hasattr(widget, "text"):
+            labels.append(widget.text())
+    return labels
+
+
+def test_search_find_by_file_prefills_md5(qapp, dummy_bottle, tmp_path, monkeypatch):
+    """Browse an existing file, fill md5:, and leave the bottle unchanged."""
+    import shutil
+
+    from PyQt5.QtWidgets import QFileDialog, QMessageBox, QPushButton
+
+    from imgdb_app.files import file_md5
+    from imgdb_app.session_dirs import (
+        remember_session_dir,
+        reset_session_dir,
+        session_browse_dir,
+    )
+
+    reset_session_dir()
+    start = tmp_path / "start"
+    start.mkdir()
+    remember_session_dir(start)
+
+    row = dummy_bottle.conn.execute(
+        "SELECT image_id, hash FROM images ORDER BY image_id"
+    ).fetchone()
+    image_id, digest = int(row[0]), str(row[1])
+    outside = tmp_path / "picked.png"
+    shutil.copyfile(dummy_bottle.file_for(digest), outside)
+    unknown = tmp_path / "unknown.bin"
+    unknown.write_bytes(b"not-in-the-bottle")
+    unknown_md5 = file_md5(unknown)
+    before = dummy_bottle.conn.execute(
+        "SELECT image_id, hash FROM images ORDER BY image_id"
+    ).fetchall()
+
+    win = Main(dummy_bottle, _admin())
+    win.show()
+    _pump(qapp)
+    assert _search_toolbar_labels(win.search_page) == [
+        "",
+        "Search",
+        "?",
+        "Find by file…",
+        "Add File",
+        "Bottle…",
+    ]
+    assert win.find_file_btn.toolTip().startswith("Hash an existing file")
+    viewer_labels = [b.text() for b in win.viewer.findChildren(QPushButton)]
+    assert "Find by file…" not in viewer_labels
+
+    win.search.setText("zzzz")
+    calls: list[tuple] = []
+    answers = ["", str(outside), str(tmp_path), str(unknown)]
+    warnings: list[str] = []
+
+    def _open(*args, **kwargs):
+        calls.append(args)
+        return answers.pop(0), ""
+
+    def _warn(*args, **kwargs):
+        text = args[2] if len(args) > 2 else kwargs.get("text", "")
+        warnings.append(str(text))
+        return QMessageBox.Ok
+
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", _open)
+    monkeypatch.setattr(QMessageBox, "warning", _warn)
+
+    win.find_file_btn.click()
+    _pump(qapp)
+    assert calls[-1][1] == "Find by file"
+    assert calls[-1][2] == str(session_browse_dir())
+    assert Path(calls[-1][2]) == start.resolve()
+    assert win.search.text() == "zzzz"
+    assert session_browse_dir() == start.resolve()
+
+    win.find_file_btn.click()
+    _pump(qapp)
+    assert win.search.text() == f"md5:{digest}"
+    assert [h["image_id"] for h in win.hits] == [image_id]
+    assert session_browse_dir() == outside.parent.resolve()
+    assert warnings == []
+
+    win.search.setText("zzzz")
+    win.find_file_btn.click()
+    _pump(qapp)
+    assert win.search.text() == "zzzz"
+    assert warnings == ["Choose an existing file."]
+    assert session_browse_dir() == tmp_path.resolve()
+
+    win.find_file_btn.click()
+    _pump(qapp)
+    assert win.search.text() == f"md5:{unknown_md5}"
+    assert win.hits == []
+    assert unknown_md5 != digest
+
+    after = dummy_bottle.conn.execute(
+        "SELECT image_id, hash FROM images ORDER BY image_id"
+    ).fetchall()
+    assert after == before
+    win.close()
+    _pump(qapp)
+    reset_session_dir()
+
+
 def test_tag_editor_filter_loads_lone_row(qapp, dummy_bottle):
     """Filter shrink to one row must refresh the form (same index 0)."""
     iid = dummy_bottle.conn.execute(

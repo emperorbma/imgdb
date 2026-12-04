@@ -12,6 +12,7 @@ Python `imgdb` lives here.
 | `--base` / bottle | Yes (picker + `--base`) |
 | Tag search (AND / OR `~` / NOT `-` / wildcards `*`; aliases) | Yes (yande.re-style subset) |
 | Meta search (`user:` `md5:` `rating:` `id:` `width:` `height:` `mpixels:` `ratio:` `ext:` `source:` `parent:` `order:`) | Yes (Search screen ? button; User Settings still filter ratings) |
+| Search screen hashes a chosen file into `md5:` (no import) | Yes (tests) |
 | Search grid | Yes, thumbs (paged; per-page size), not 10 full originals |
 | Tag tree by category color; memo edit; Save; click tag → search | Yes (always on Image View; new tags category none/0) |
 | Image-id nav (Go to / First–Last) | Optional panel (Window → ID Navigation; on by default for Admin) |
@@ -28,7 +29,7 @@ Python `imgdb` lives here.
 | Import folder (chosen folder stays the root; subdir names are tag tokens; path checklist + preview) | Yes (Tools → Import Folder…; after Window; tests) |
 | Import preview can leave individual files out | Yes (Import Folder; tests) |
 | Import delete input files after success (confirm; default off) | Yes (Import Folder; tests) |
-| Session last browse dir (import/save/add/replace; starts at `$HOME`) | Yes (tests) |
+| Session last browse dir (import/save/add/replace/find-by-file; starts at `$HOME`) | Yes (tests) |
 | Open File (external viewer) | Yes (xdg-open / QDesktopServices) |
 | Add File (MD5, copy into `XX/<md5>`, dedup) | Yes (viewer + main; tests) |
 | Replace File | Yes (viewer; tests) |

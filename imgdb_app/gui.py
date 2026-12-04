@@ -91,6 +91,7 @@ from .files import (
     export_image,
     export_suggested_name,
     export_suggested_path,
+    file_md5,
     get_image,
     open_external,
     read_exif,
@@ -2980,6 +2981,11 @@ class Main(QMainWindow):
         help_btn.setMaximumWidth(32)
         help_btn.setToolTip("Search cheatsheet")
         help_btn.clicked.connect(self._search_help)
+        self.find_file_btn = QPushButton("Find by file…")
+        self.find_file_btn.setToolTip(
+            "Hash an existing file and fill the query with md5: (does not import)"
+        )
+        self.find_file_btn.clicked.connect(self._find_by_file)
         switch = QPushButton("Bottle…")
         switch.clicked.connect(self.switch_bottle)
         add = QPushButton("Add File")
@@ -2987,6 +2993,7 @@ class Main(QMainWindow):
         row.addWidget(self.search, 1)
         row.addWidget(go)
         row.addWidget(help_btn)
+        row.addWidget(self.find_file_btn)
         row.addWidget(add)
         row.addWidget(switch)
         v.addLayout(row)
@@ -3288,6 +3295,26 @@ class Main(QMainWindow):
     def _show_search_view(self):
         self.stack.setCurrentWidget(self.search_page)
         self.search.setFocus()
+
+    def _find_by_file(self) -> None:
+        """Hash an existing file into the search box. Does not import it."""
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Find by file", str(session_browse_dir())
+        )
+        if not path:
+            return
+        remember_session_dir(path)
+        src = Path(path)
+        if not src.is_file():
+            QMessageBox.warning(self, "imgdb", "Choose an existing file.")
+            return
+        try:
+            digest = file_md5(src)
+        except Exception as exc:
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        self.search.setText(f"md5:{digest}")
+        self.run_search()
 
     def _search_help(self) -> None:
         dlg = QDialog(self)
