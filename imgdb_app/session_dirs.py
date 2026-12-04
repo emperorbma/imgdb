@@ -1,7 +1,7 @@
 """Process-lifetime session prefs for dialogs.
 
 - Browse directory: initial default ``$HOME``. After Import / Save / Add /
-  Replace picks a path, later file dialogs open there.
+  Replace / Find by file picks a path, later file dialogs open there.
 - Transfer: last destination bottle plus delete/generate checkbox states from
   a successful Transfer, reused the next time the dialog opens.
 """
