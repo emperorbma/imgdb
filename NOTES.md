@@ -47,6 +47,7 @@ Python `imgdb` lives here.
 | Admin: Backup sqlite | Yes (Admin → Tools → Backup Database; `{base}/backup/imgdb.sqlite`) |
 | Admin: Edit Aliases | Yes (Admin → Editors → Aliases…) |
 | Admin: Edit Tags (name, category, aliases; rename/merge; delete) | Yes (Admin → Editors → Tags…; confirm drops tag row, aliases, image links; category (none)=0; tests) |
+| Tag filter "Tag count" (each count, including 0) | Yes (Admin → Editors → Tags… filter row; unused tags stay; tests) |
 | Admin: Edit Categories (singular/plural/color picker; delete clears tags) | Yes (Admin → Editors → Categories…; tests) |
 | Admin: Edit Ratings (labels; add/delete with reassign) | Yes (Admin → Editors → Ratings…; tests) |
 | Admin: Edit Users (name, password, class, show_ratings) | Yes (Admin → Editors → Users…; tests) |
