@@ -503,8 +503,14 @@ def _tag_row(dlg: TagEditorDialog, name: str) -> int:
     raise AssertionError(f"tag {name!r} not in editor table")
 
 
-def test_tag_filter_count_shows_zero_without_deleting(qapp, dummy_bottle):
-    """Tag count on the filter shows 0; unused tags stay (category and alias)."""
+def test_tag_filter_by_count_includes_zero_without_deleting(qapp, dummy_bottle):
+    """Count field lists tags by exact count, including 0, and does not delete."""
+    from PyQt5.QtWidgets import QCheckBox, QLabel
+
+    iid = dummy_bottle.conn.execute(
+        "SELECT image_id FROM images LIMIT 1"
+    ).fetchone()[0]
+    save_image_tags(dummy_bottle, iid, "used_tag")
     dummy_bottle.conn.execute(
         "INSERT INTO tags (tag_name, count, rating_id, category_id) "
         "VALUES ('unused_kept', 0, 1, 1)"
@@ -516,37 +522,80 @@ def test_tag_filter_count_shows_zero_without_deleting(qapp, dummy_bottle):
     dlg.show()
     _pump(qapp)
 
+    assert dlg.findChildren(QCheckBox) == []
+    assert not hasattr(dlg, "count_box")
     row_layout = dlg.filter_edit.parent().layout()
     widgets = [
         row_layout.itemAt(i).widget()
         for i in range(row_layout.count())
         if row_layout.itemAt(i).widget() is not None
     ]
-    assert widgets == [dlg.filter_edit, dlg.count_box]
-    assert dlg.count_box.text() == "Tag count"
-    assert dlg.count_box.isChecked()
+    assert widgets[0] is dlg.filter_edit
+    assert isinstance(widgets[1], QLabel)
+    assert widgets[1].text() == "count"
+    assert widgets[2] is dlg.count_edit
+    assert dlg.count_edit.placeholderText() == "any"
+    assert dlg.count_edit.text() == ""
     assert not dlg.table.isColumnHidden(2)
+    assert dlg.table.horizontalHeaderItem(2).text() == "count"
 
+    names = [
+        dlg.table.item(i, 0).text()
+        for i in range(dlg.table.rowCount())
+    ]
+    assert "unused_kept" in names
+    assert "used_tag" in names
     row = _tag_row(dlg, "unused_kept")
     assert dlg.table.item(row, 1).text() == "Artist"
     assert dlg.table.item(row, 2).text() == "0"
     assert dlg.table.item(row, 3).text() == "old_name"
 
-    dlg.count_box.setChecked(False)
+    dlg.count_edit.setText("0")
     _pump(qapp)
-    assert dlg.table.isColumnHidden(2)
-    assert _tag_row(dlg, "unused_kept") == row
+    assert not dlg.table.isColumnHidden(2)
+    assert [
+        dlg.table.item(i, 0).text() for i in range(dlg.table.rowCount())
+    ] == ["unused_kept"]
+    assert dlg.table.item(0, 2).text() == "0"
+    assert dlg.name_edit.text() == "unused_kept"
 
+    dlg.count_edit.setText("1")
+    _pump(qapp)
+    assert [
+        dlg.table.item(i, 0).text() for i in range(dlg.table.rowCount())
+    ] == ["used_tag"]
+    assert dlg.table.item(0, 2).text() == "1"
+    assert dlg.name_edit.text() == "used_tag"
+
+    dlg.count_edit.clear()
     dlg.filter_edit.setText("old_name")
     _pump(qapp)
     assert dlg.table.rowCount() == 1
     assert dlg.table.item(0, 0).text() == "unused_kept"
-    assert dlg.table.isColumnHidden(2)
 
-    dlg.count_box.setChecked(True)
+    dlg.count_edit.setText("0")
     _pump(qapp)
-    assert not dlg.table.isColumnHidden(2)
-    assert dlg.table.item(0, 2).text() == "0"
+    assert dlg.table.rowCount() == 1
+    assert dlg.table.item(0, 0).text() == "unused_kept"
+    assert dlg.table.item(0, 3).text() == "old_name"
+
+    dlg.count_edit.setText("1")
+    _pump(qapp)
+    assert dlg.table.rowCount() == 0
+    assert dlg.name_edit.text() == ""
+
+    dlg.filter_edit.clear()
+    dlg.count_edit.setText("nope")
+    _pump(qapp)
+    assert dlg.table.rowCount() == 0
+
+    dlg.count_edit.clear()
+    _pump(qapp)
+    names = [
+        dlg.table.item(i, 0).text()
+        for i in range(dlg.table.rowCount())
+    ]
+    assert {"unused_kept", "used_tag"} <= set(names)
 
     kept = dummy_bottle.conn.execute(
         "SELECT count, category_id FROM tags WHERE tag_name='unused_kept'"

@@ -15,6 +15,7 @@ from imgdb_app.admin import (
     list_tags,
     list_user_classes,
     list_users,
+    parse_tag_count_filter,
     recount_tags,
     rename_tag,
     update_rating,
@@ -118,6 +119,60 @@ def test_rename_tag_into_alias_target(dummy_bottle):
     assert result["merged"] is True
     names = [t[3] for t in tags_for_image(dummy_bottle, other_id)]
     assert names == ["canonical"]
+
+
+def test_parse_tag_count_filter_blank_and_zero():
+    assert parse_tag_count_filter("") is None
+    assert parse_tag_count_filter("  ") is None
+    assert parse_tag_count_filter("0") == 0
+    assert parse_tag_count_filter(" 12 ") == 12
+    for bad in ("zero", "1.5", "1_0"):
+        try:
+            parse_tag_count_filter(bad)
+        except ValueError as exc:
+            assert "whole number" in str(exc)
+        else:
+            raise AssertionError(f"expected ValueError for {bad!r}")
+
+
+def test_list_tags_filters_by_exact_count_including_zero(dummy_bottle):
+    """Count 0 is a real filter. It does not drop the tag, category, or alias."""
+    iid = dummy_bottle.conn.execute(
+        "SELECT image_id FROM images LIMIT 1"
+    ).fetchone()[0]
+    save_image_tags(dummy_bottle, iid, "used_tag")
+    dummy_bottle.conn.execute(
+        "INSERT INTO tags (tag_name, count, rating_id, category_id) "
+        "VALUES ('unused_kept', 0, 1, 1)"
+    )
+    dummy_bottle.conn.commit()
+    upsert_alias(dummy_bottle, "old_name", "unused_kept")
+
+    zeros = list_tags(dummy_bottle, count=0)
+    assert [r["tag_name"] for r in zeros] == ["unused_kept"]
+    assert zeros[0]["count"] == 0
+    assert zeros[0]["category_id"] == 1
+    assert zeros[0]["aliases"] == ["old_name"]
+
+    ones = list_tags(dummy_bottle, count=1)
+    assert [r["tag_name"] for r in ones] == ["used_tag"]
+    assert "unused_kept" not in [r["tag_name"] for r in ones]
+
+    by_alias = list_tags(dummy_bottle, "old_name", count=0)
+    assert [r["tag_name"] for r in by_alias] == ["unused_kept"]
+    assert list_tags(dummy_bottle, "old_name", count=1) == []
+    assert list_tags(dummy_bottle, "used_tag", count=0) == []
+
+    kept = dummy_bottle.conn.execute(
+        "SELECT count, category_id FROM tags WHERE tag_name='unused_kept'"
+    ).fetchone()
+    assert tuple(kept) == (0, 1)
+    assert (
+        dummy_bottle.conn.execute(
+            "SELECT 1 FROM tag_aliases WHERE alias='old_name'"
+        ).fetchone()
+        is not None
+    )
 
 
 def test_list_tags_includes_aliases_and_filter(dummy_bottle):

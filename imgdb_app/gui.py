@@ -56,6 +56,7 @@ from .admin import (
     list_tags,
     list_user_classes,
     list_users,
+    parse_tag_count_filter,
     recount_tags,
     rename_tag,
     update_rating,
@@ -1768,17 +1769,19 @@ class TagEditorDialog(QDialog):
         self.filter_edit = QLineEdit()
         self.filter_edit.setPlaceholderText("filter by tag or alias…")
         self.filter_edit.textChanged.connect(self._reload_table)
-        # Counts stay on the row, including 0. Unused tags keep category
-        # and aliases; this checkbox only shows or hides the number.
-        self.count_box = QCheckBox("Tag count")
-        self.count_box.setChecked(True)
-        self.count_box.setToolTip(
-            "Show each tag's count in this list, including 0. "
-            "Tags with no images stay listed."
+        # Exact count, including 0. Blank shows every tag. Unused tags
+        # stay in the database with their category and aliases.
+        self.count_edit = QLineEdit()
+        self.count_edit.setPlaceholderText("any")
+        self.count_edit.setFixedWidth(72)
+        self.count_edit.setToolTip(
+            "Show only tags with this count. 0 lists unused tags. "
+            "Leave blank to show every count. Tags are not deleted."
         )
-        self.count_box.toggled.connect(self._sync_count_column)
+        self.count_edit.textChanged.connect(self._reload_table)
         filter_l.addWidget(self.filter_edit, 1)
-        filter_l.addWidget(self.count_box)
+        filter_l.addWidget(QLabel("count"))
+        filter_l.addWidget(self.count_edit)
         layout.addWidget(filter_row)
 
         split = QSplitter(Qt.Horizontal)
@@ -1845,7 +1848,14 @@ class TagEditorDialog(QDialog):
 
     def _reload_table(self) -> None:
         keep = self._selected_id
-        rows = list_tags(self.bottle, self.filter_edit.text())
+        try:
+            count = parse_tag_count_filter(self.count_edit.text())
+        except ValueError:
+            rows: list[dict] = []
+        else:
+            rows = list_tags(
+                self.bottle, self.filter_edit.text(), count=count
+            )
         # Drop selection first so selectRow always emits when the lone
         # remaining row is still index 0 after a filter (Qt would no-op).
         self.table.clearSelection()
@@ -1863,7 +1873,6 @@ class TagEditorDialog(QDialog):
             self.table.item(i, 0).setData(Qt.UserRole, tag)
             if keep is not None and tag["tag_id"] == keep:
                 select_row = i
-        self._sync_count_column()
         if select_row >= 0:
             self.table.selectRow(select_row)
         elif rows:
@@ -1874,10 +1883,6 @@ class TagEditorDialog(QDialog):
         # Always refresh the form from the visible selection; selection
         # signals alone miss same-index filter shrinks and single-row clicks.
         self._load_selected_row()
-
-    def _sync_count_column(self, *_args) -> None:
-        """Show the count column, including 0, when Tag count is checked."""
-        self.table.setColumnHidden(2, not self.count_box.isChecked())
 
     def _clear_editor(self) -> None:
         self._filling = True
