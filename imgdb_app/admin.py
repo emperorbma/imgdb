@@ -236,8 +236,35 @@ def delete_tag_category(bottle: Bottle, category_id: int) -> dict:
     }
 
 
-def list_tags(bottle: Bottle, query: str = "") -> list[dict]:
-    """Tags with category labels and aliases; optional name/alias filter."""
+def parse_tag_count_filter(text: str) -> int | None:
+    """Blank shows every count. Otherwise an exact count, including 0.
+
+    Raises ValueError when ``text`` is not a whole number.
+    """
+    raw = text.strip()
+    if raw == "":
+        return None
+    sign = ""
+    digits = raw
+    if raw[0] in "+-":
+        sign, digits = raw[0], raw[1:]
+    if not digits.isdigit():
+        raise ValueError("count filter must be a whole number")
+    return int(sign + digits)
+
+
+def list_tags(
+    bottle: Bottle,
+    query: str = "",
+    *,
+    count: int | None = None,
+) -> list[dict]:
+    """Tags with category labels and aliases.
+
+    ``query`` matches a tag name or alias. ``count`` keeps only that exact
+    count, including 0. ``None`` leaves every count in the list. Neither
+    filter deletes tags.
+    """
     q = query.strip().lower()
     sql = """
         SELECT t.tag_id, t.tag_name, t.count, t.category_id, t.rating_id,
@@ -245,15 +272,23 @@ def list_tags(bottle: Bottle, query: str = "") -> list[dict]:
         FROM tags t
         LEFT JOIN tag_categories c ON c.category_id = t.category_id
     """
+    clauses: list[str] = []
     params: list = []
     if q:
-        sql += """
-            WHERE t.tag_name LIKE ?
-               OR t.tag_id IN (
+        clauses.append(
+            """(
+                t.tag_name LIKE ?
+                OR t.tag_id IN (
                     SELECT tag_id FROM tag_aliases WHERE lower(alias) LIKE ?
-               )
-        """
+                )
+            )"""
+        )
         params.extend([f"%{q}%", f"%{q}%"])
+    if count is not None:
+        clauses.append("t.count = ?")
+        params.append(int(count))
+    if clauses:
+        sql += " WHERE " + " AND ".join(clauses)
     sql += " ORDER BY t.tag_name"
     rows = bottle.conn.execute(sql, params).fetchall()
     alias_map: dict[int, list[str]] = {}
