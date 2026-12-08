@@ -495,6 +495,73 @@ def test_tag_editor_filter_loads_lone_row(qapp, dummy_bottle):
     _pump(qapp)
 
 
+def _tag_row(dlg: TagEditorDialog, name: str) -> int:
+    for i in range(dlg.table.rowCount()):
+        item = dlg.table.item(i, 0)
+        if item is not None and item.text() == name:
+            return i
+    raise AssertionError(f"tag {name!r} not in editor table")
+
+
+def test_tag_filter_count_shows_zero_without_deleting(qapp, dummy_bottle):
+    """Tag count on the filter shows 0; unused tags stay (category and alias)."""
+    dummy_bottle.conn.execute(
+        "INSERT INTO tags (tag_name, count, rating_id, category_id) "
+        "VALUES ('unused_kept', 0, 1, 1)"
+    )
+    dummy_bottle.conn.commit()
+    upsert_alias(dummy_bottle, "old_name", "unused_kept")
+
+    dlg = TagEditorDialog(dummy_bottle)
+    dlg.show()
+    _pump(qapp)
+
+    row_layout = dlg.filter_edit.parent().layout()
+    widgets = [
+        row_layout.itemAt(i).widget()
+        for i in range(row_layout.count())
+        if row_layout.itemAt(i).widget() is not None
+    ]
+    assert widgets == [dlg.filter_edit, dlg.count_box]
+    assert dlg.count_box.text() == "Tag count"
+    assert dlg.count_box.isChecked()
+    assert not dlg.table.isColumnHidden(2)
+
+    row = _tag_row(dlg, "unused_kept")
+    assert dlg.table.item(row, 1).text() == "Artist"
+    assert dlg.table.item(row, 2).text() == "0"
+    assert dlg.table.item(row, 3).text() == "old_name"
+
+    dlg.count_box.setChecked(False)
+    _pump(qapp)
+    assert dlg.table.isColumnHidden(2)
+    assert _tag_row(dlg, "unused_kept") == row
+
+    dlg.filter_edit.setText("old_name")
+    _pump(qapp)
+    assert dlg.table.rowCount() == 1
+    assert dlg.table.item(0, 0).text() == "unused_kept"
+    assert dlg.table.isColumnHidden(2)
+
+    dlg.count_box.setChecked(True)
+    _pump(qapp)
+    assert not dlg.table.isColumnHidden(2)
+    assert dlg.table.item(0, 2).text() == "0"
+
+    kept = dummy_bottle.conn.execute(
+        "SELECT count, category_id FROM tags WHERE tag_name='unused_kept'"
+    ).fetchone()
+    assert tuple(kept) == (0, 1)
+    assert (
+        dummy_bottle.conn.execute(
+            "SELECT tag_id FROM tag_aliases WHERE alias='old_name'"
+        ).fetchone()
+        is not None
+    )
+    dlg.close()
+    _pump(qapp)
+
+
 def _select_tag(dlg: TagEditorDialog, name: str) -> None:
     for i in range(dlg.table.rowCount()):
         item = dlg.table.item(i, 0)

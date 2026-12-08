@@ -1762,10 +1762,24 @@ class TagEditorDialog(QDialog):
             )
         )
 
+        filter_row = QWidget()
+        filter_l = QHBoxLayout(filter_row)
+        filter_l.setContentsMargins(0, 0, 0, 0)
         self.filter_edit = QLineEdit()
         self.filter_edit.setPlaceholderText("filter by tag or alias…")
         self.filter_edit.textChanged.connect(self._reload_table)
-        layout.addWidget(self.filter_edit)
+        # Counts stay on the row, including 0. Unused tags keep category
+        # and aliases; this checkbox only shows or hides the number.
+        self.count_box = QCheckBox("Tag count")
+        self.count_box.setChecked(True)
+        self.count_box.setToolTip(
+            "Show each tag's count in this list, including 0. "
+            "Tags with no images stay listed."
+        )
+        self.count_box.toggled.connect(self._sync_count_column)
+        filter_l.addWidget(self.filter_edit, 1)
+        filter_l.addWidget(self.count_box)
+        layout.addWidget(filter_row)
 
         split = QSplitter(Qt.Horizontal)
         self.table = QTableWidget(0, 4)
@@ -1849,6 +1863,7 @@ class TagEditorDialog(QDialog):
             self.table.item(i, 0).setData(Qt.UserRole, tag)
             if keep is not None and tag["tag_id"] == keep:
                 select_row = i
+        self._sync_count_column()
         if select_row >= 0:
             self.table.selectRow(select_row)
         elif rows:
@@ -1859,6 +1874,10 @@ class TagEditorDialog(QDialog):
         # Always refresh the form from the visible selection; selection
         # signals alone miss same-index filter shrinks and single-row clicks.
         self._load_selected_row()
+
+    def _sync_count_column(self, *_args) -> None:
+        """Show the count column, including 0, when Tag count is checked."""
+        self.table.setColumnHidden(2, not self.count_box.isChecked())
 
     def _clear_editor(self) -> None:
         self._filling = True
