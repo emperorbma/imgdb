@@ -1017,19 +1017,48 @@ def test_import_folder_root_toggles_and_delete_confirm(
     _pump(qapp)
 
     no_dir = tmp_path / "keep-inputs"
-    no_file = no_dir / "solo" / "no.png"
-    no_file.parent.mkdir(parents=True)
-    Image.new("RGB", (8, 8), (13, 13, 13)).save(no_file)
+    no_a = no_dir / "painter" / "chapter" / "no.png"
+    no_b = no_dir / "painter" / "sketch" / "also.png"
+    no_a.parent.mkdir(parents=True)
+    no_b.parent.mkdir(parents=True)
+    Image.new("RGB", (8, 8), (13, 13, 13)).save(no_a)
+    Image.new("RGB", (8, 8), (15, 15, 15)).save(no_b)
+    names_before = {
+        row[0]
+        for row in dummy_bottle.conn.execute("SELECT filename FROM images")
+    }
+    tags_before = {
+        row[0]
+        for row in dummy_bottle.conn.execute("SELECT tag_name FROM tags")
+    }
+    infos_before = len(infos)
     dlg_no = ImportFolderDialog(dummy_bottle, user_id=1)
     dlg_no.path_edit.setText(str(no_dir))
     dlg_no._reload_segments()
+    dlg_no.extra_tags_edit.setText("batchtag")
     dlg_no.delete_inputs_box.setChecked(True)
     dlg_no._import()
     _pump(qapp)
     assert questions and questions[-1][1] == QMessageBox.No
-    assert "Delete 1 imported input file" in questions[-1][0]
-    assert no_file.is_file()
-    assert "input files kept" in infos[-1]
+    assert "Delete 2 imported input file" in questions[-1][0]
+    assert no_a.is_file() and no_b.is_file()
+    names_after_no = {
+        row[0]
+        for row in dummy_bottle.conn.execute("SELECT filename FROM images")
+    }
+    tags_after_no = {
+        row[0]
+        for row in dummy_bottle.conn.execute("SELECT tag_name FROM tags")
+    }
+    assert names_after_no == names_before
+    assert "no.png" not in names_after_no and "also.png" not in names_after_no
+    assert tags_after_no == tags_before
+    for sub in ("painter", "chapter", "sketch"):
+        assert sub not in tags_after_no
+    assert dlg_no.result is None
+    assert dlg_no.status.text() == "Import cancelled."
+    assert len(infos) == infos_before
+    assert dlg_no._buttons.isEnabled()
     dlg_no.close()
     _pump(qapp)
 
@@ -1052,6 +1081,146 @@ def test_import_folder_root_toggles_and_delete_confirm(
     ).fetchone()
     assert stored is not None
     assert dummy_bottle.file_for(stored[0]).is_file()
+    yes_id = int(
+        dummy_bottle.conn.execute(
+            "SELECT image_id FROM images WHERE filename='yes.png'"
+        ).fetchone()[0]
+    )
+    assert "solo" in [t[3] for t in tags_for_image(dummy_bottle, yes_id)]
     dlg_yes.close()
     _pump(qapp)
     reset_session_dir()
+
+
+def test_import_no_button_cancels_nested_subdirectory_import(
+    qapp, dummy_bottle, tmp_path, monkeypatch
+):
+    """Clicking the dialog's No button, not a mocked return, cancels a nested import."""
+    from PyQt5.QtCore import QTimer
+    from PyQt5.QtWidgets import QMessageBox, QPushButton
+
+    import imgdb_app.gui as gui_mod
+    from imgdb_app.gui import ImportFolderDialog
+
+    nested = tmp_path / "tree" / "artist" / "album" / "track.png"
+    nested.parent.mkdir(parents=True)
+    Image.new("RGB", (8, 8), (21, 22, 23)).save(nested)
+    names_before = {
+        row[0]
+        for row in dummy_bottle.conn.execute("SELECT filename FROM images")
+    }
+    tags_before = {
+        row[0]
+        for row in dummy_bottle.conn.execute("SELECT tag_name FROM tags")
+    }
+    dlg = ImportFolderDialog(dummy_bottle, user_id=1)
+    dlg.path_edit.setText(str(tmp_path / "tree"))
+    dlg._reload_segments()
+    dlg.delete_inputs_box.setChecked(True)
+
+    real_import = gui_mod.import_folder
+
+    def _import_then_arm(*args, **kwargs):
+        result = real_import(*args, **kwargs)
+
+        def click_no():
+            box = qapp.activeModalWidget()
+            assert isinstance(box, QMessageBox)
+            button = next(
+                b
+                for b in box.findChildren(QPushButton)
+                if b.text().replace("&", "") == "No"
+            )
+            assert button.isDefault()
+            button.click()
+
+        QTimer.singleShot(0, click_no)
+        return result
+
+    monkeypatch.setattr(gui_mod, "import_folder", _import_then_arm)
+    dlg._import()
+    _pump(qapp)
+    assert nested.is_file()
+    assert dlg.result is None
+    assert dlg.status.text() == "Import cancelled."
+    assert {
+        row[0]
+        for row in dummy_bottle.conn.execute("SELECT filename FROM images")
+    } == names_before
+    tags_after = {
+        row[0] for row in dummy_bottle.conn.execute("SELECT tag_name FROM tags")
+    }
+    assert tags_after == tags_before
+    assert "artist" not in tags_after and "album" not in tags_after
+    dlg.close()
+    _pump(qapp)
+
+
+def test_import_no_undoes_subdirectory_tags_on_existing_image(
+    qapp, dummy_bottle, tmp_path, monkeypatch
+):
+    """No drops a subdirectory tag merged onto an existing hash and keeps the file."""
+    import shutil
+
+    from PyQt5.QtWidgets import QMessageBox
+
+    from imgdb_app.gui import ImportFolderDialog
+
+    row = dummy_bottle.conn.execute(
+        "SELECT image_id, hash FROM images ORDER BY image_id LIMIT 1"
+    ).fetchone()
+    image_id, digest = int(row[0]), row[1]
+    save_image_tags(dummy_bottle, image_id, "keepme")
+    src = dummy_bottle.file_for(digest)
+    nested = tmp_path / "dupes" / "from_sub" / "copy.png"
+    nested.parent.mkdir(parents=True)
+    shutil.copy(src, nested)
+
+    infos: list[str] = []
+    answers = [QMessageBox.No, QMessageBox.Yes]
+
+    def _info(*args, **kwargs):
+        text = args[2] if len(args) > 2 else kwargs.get("text", "")
+        infos.append(str(text))
+        return QMessageBox.Ok
+
+    def _question(*args, **kwargs):
+        return answers.pop(0)
+
+    monkeypatch.setattr(QMessageBox, "information", _info)
+    monkeypatch.setattr(QMessageBox, "question", _question)
+
+    dlg = ImportFolderDialog(dummy_bottle, user_id=1)
+    dlg.path_edit.setText(str(tmp_path / "dupes"))
+    dlg._reload_segments()
+    dlg.dup_box.setChecked(True)
+    dlg.delete_inputs_box.setChecked(True)
+    dlg._import()
+    _pump(qapp)
+    assert nested.is_file()
+    assert dlg.result is None
+    assert [t[3] for t in tags_for_image(dummy_bottle, image_id)] == ["keepme"]
+    assert (
+        dummy_bottle.conn.execute(
+            "SELECT 1 FROM tags WHERE tag_name='from_sub'"
+        ).fetchone()
+        is None
+    )
+    dlg.close()
+    _pump(qapp)
+
+    dlg_yes = ImportFolderDialog(dummy_bottle, user_id=1)
+    dlg_yes.path_edit.setText(str(tmp_path / "dupes"))
+    dlg_yes._reload_segments()
+    dlg_yes.dup_box.setChecked(True)
+    dlg_yes.delete_inputs_box.setChecked(True)
+    dlg_yes._import()
+    _pump(qapp)
+    assert not nested.exists()
+    assert "tagged existing 1" in infos[-1]
+    assert "deleted 1 input file" in infos[-1]
+    names = [t[3] for t in tags_for_image(dummy_bottle, image_id)]
+    assert names == ["from_sub", "keepme"]
+    assert dummy_bottle.file_for(digest).is_file()
+    dlg_yes.close()
+    _pump(qapp)

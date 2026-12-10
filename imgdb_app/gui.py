@@ -2648,7 +2648,8 @@ class ImportFolderDialog(QDialog):
         self.delete_inputs_box.setChecked(False)
         self.delete_inputs_box.setToolTip(
             "Off by default. After a successful import, asks before "
-            "removing those source files. Files that failed stay."
+            "removing those source files. No cancels the import "
+            "(no new files, no tags, inputs stay). Files that failed stay."
         )
         layout.addWidget(self.delete_inputs_box)
 
@@ -2855,6 +2856,12 @@ class ImportFolderDialog(QDialog):
         self._buttons.setEnabled(False)
         self.status.setText("Importing…")
         QApplication.processEvents()
+        # Taken first so No can undo subdirectory tags and new rows.
+        snap = (
+            self._catalog_snapshot()
+            if self.delete_inputs_box.isChecked()
+            else None
+        )
         try:
             result = import_folder(
                 self.bottle,
@@ -2870,7 +2877,12 @@ class ImportFolderDialog(QDialog):
             QMessageBox.warning(self, "imgdb", str(exc))
             return
         self.result = result
-        delete_note = self._maybe_delete_inputs(source, result)
+        delete_note = self._maybe_delete_inputs(source, result, snap)
+        if delete_note is None:
+            self.result = None
+            self._buttons.setEnabled(True)
+            self.status.setText("Import cancelled.")
+            return
         parts = [
             f"Added {result.added_count}",
             f"skipped duplicates {len(result.skipped_dup)}",
@@ -2886,8 +2898,84 @@ class ImportFolderDialog(QDialog):
         QMessageBox.information(self, "imgdb", "; ".join(parts) + ".")
         self.accept()
 
-    def _maybe_delete_inputs(self, source: Path, result) -> str:
-        """Confirm, then delete inputs that imported. Empty when the option is off."""
+    def _catalog_snapshot(self) -> dict:
+        """Image ids, tag ids, and links from before this import."""
+        conn = self.bottle.conn
+        return {
+            "images": {
+                int(row[0]) for row in conn.execute("SELECT image_id FROM images")
+            },
+            "tags": {int(row[0]) for row in conn.execute("SELECT tag_id FROM tags")},
+            "links": {
+                (int(row[0]), int(row[1]))
+                for row in conn.execute("SELECT image_id, tag_id FROM image_tags")
+            },
+        }
+
+    def _undo_import(self, snap: dict) -> None:
+        """Drop rows this import added, including tags taken from subdirectory names.
+
+        Input files are not touched. Tag rows that already existed stay, even
+        if this import was their only new link.
+        """
+        conn = self.bottle.conn
+        new_ids = [
+            int(row[0])
+            for row in conn.execute("SELECT image_id FROM images")
+            if int(row[0]) not in snap["images"]
+        ]
+        for image_id in new_ids:
+            delete_image(self.bottle, image_id)
+        stale = [
+            (int(image_id), int(tag_id))
+            for image_id, tag_id in conn.execute(
+                "SELECT image_id, tag_id FROM image_tags"
+            )
+            if (int(image_id), int(tag_id)) not in snap["links"]
+        ]
+        touched: set[int] = set()
+        for image_id, tag_id in stale:
+            conn.execute(
+                "DELETE FROM image_tags WHERE image_id=? AND tag_id=?",
+                (image_id, tag_id),
+            )
+            touched.add(tag_id)
+        if touched:
+            placeholders = ",".join("?" * len(touched))
+            conn.execute(
+                f"""
+                UPDATE tags SET count = (
+                    SELECT COUNT(*) FROM image_tags WHERE tag_id = tags.tag_id
+                )
+                WHERE tag_id IN ({placeholders})
+                """,
+                list(touched),
+            )
+        for row in conn.execute("SELECT tag_id FROM tags"):
+            tag_id = int(row[0])
+            if tag_id in snap["tags"]:
+                continue
+            count = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM image_tags WHERE tag_id=?", (tag_id,)
+                ).fetchone()[0]
+            )
+            if count == 0:
+                conn.execute("DELETE FROM tags WHERE tag_id=?", (tag_id,))
+            else:
+                conn.execute(
+                    "UPDATE tags SET count=? WHERE tag_id=?", (count, tag_id)
+                )
+        conn.commit()
+
+    def _maybe_delete_inputs(
+        self, source: Path, result, snap: dict | None
+    ) -> str | None:
+        """Confirm, then delete inputs that imported.
+
+        Empty string when the option is off. ``None`` when No cancelled the
+        import (new files and tags removed, input files kept).
+        """
         if not self.delete_inputs_box.isChecked():
             return ""
         doomed = successful_input_paths(result)
@@ -2904,7 +2992,10 @@ class ImportFolderDialog(QDialog):
             QMessageBox.No,
         )
         if answer != QMessageBox.Yes:
-            return "input files kept"
+            if snap is None:
+                raise RuntimeError("import snapshot missing; cannot cancel")
+            self._undo_import(snap)
+            return None
         deleted = delete_imported_inputs(
             source,
             doomed,
