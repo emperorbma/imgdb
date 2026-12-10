@@ -9,6 +9,7 @@ from imgdb_app.import_folder import (
     import_folder,
     path_tags,
     plan_import,
+    segment_check_groups,
     successful_input_paths,
     suggest_segment_checks,
     tags_from_checklist,
@@ -43,6 +44,40 @@ def test_suggest_segment_checks_defaults(tmp_path: Path):
     # Staging folders at/above source default masked.
     assert by_name.get("In") is False
     assert by_name.get("drop") is False
+
+
+def test_segment_check_groups_splits_path_from_subdirs(tmp_path: Path):
+    source = tmp_path / "drop" / "In"
+    _png(source / "fox_girl" / "solo" / "x.png")
+    _png(source / "other" / "y.png")
+    path_checks, sub_checks = segment_check_groups(source)
+    assert path_checks + sub_checks == suggest_segment_checks(source)
+    assert path_checks
+    assert all(checked is False for _, checked in path_checks)
+    assert [name for name, _ in path_checks][-2:] == ["drop", "In"]
+    assert sub_checks == [
+        ("fox_girl", True),
+        ("solo", True),
+        ("other", True),
+    ]
+
+
+def test_segment_check_groups_flat_folder_has_no_subdir_names(tmp_path: Path):
+    source = tmp_path / "flat"
+    _png(source / "a.png")
+    path_checks, sub_checks = segment_check_groups(source)
+    assert sub_checks == []
+    assert path_checks == suggest_segment_checks(source)
+    assert all(checked is False for _, checked in path_checks)
+
+
+def test_segment_check_groups_does_not_repeat_a_path_token(tmp_path: Path):
+    source = tmp_path / "solo"
+    _png(source / "solo" / "a.png")
+    path_checks, sub_checks = segment_check_groups(source)
+    assert sub_checks == []
+    assert any(name == "solo" and checked is False for name, checked in path_checks)
+    assert path_checks + sub_checks == suggest_segment_checks(source)
 
 
 def test_tags_from_checklist_respects_toggles(tmp_path: Path):

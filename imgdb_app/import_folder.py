@@ -57,6 +57,8 @@ def suggest_segment_checks(source: Path) -> list[tuple[str, bool]]:
     default off (masked). Every subdirectory name under that root is a tag
     token and defaults on. Sibling folders are all listed — the checklist
     is not rebuilt from the first or deepest child.
+    :func:`segment_check_groups` splits the same tokens into path parts
+    and subdirectory names for the dialog.
     """
     source = source.resolve()
     if not source.is_dir():
@@ -78,6 +80,22 @@ def suggest_segment_checks(source: Path) -> list[tuple[str, bool]]:
             seen.add(key)
             checks.append((part, True))
     return checks
+
+
+def segment_check_groups(
+    source: Path,
+) -> tuple[list[tuple[str, bool]], list[tuple[str, bool]]]:
+    """Directory-path tokens, then subdirectory names.
+
+    Same names and defaults as :func:`suggest_segment_checks`. The first
+    list is the chosen folder's own path (each part unchecked). The second
+    is every subdirectory name under that folder that is not already one
+    of those path tokens (each checked). Concatenating the two lists is
+    the checklist import already uses.
+    """
+    checks = suggest_segment_checks(source)
+    n = len(_dir_parts(source))
+    return checks[:n], checks[n:]
 
 
 def path_tags(
