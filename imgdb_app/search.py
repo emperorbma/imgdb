@@ -586,6 +586,48 @@ def resolve_existing_tag_id(bottle: Bottle, name: str) -> int | None:
     return int(row[0]) if row else None
 
 
+# Same fallback as the image tag tree when a tag has no category color.
+_EXISTING_TAG_FALLBACK = "#888888"
+
+
+def existing_tag_colors(bottle: Bottle) -> dict[str, str]:
+    """Lowercased tag and alias names mapped to a display color.
+
+    Category color when the tag has one, otherwise ``#888888``. Aliases
+    use the target tag's color. A real tag name wins over an alias that
+    spells the same word. Names that are not tags are absent.
+    """
+    out: dict[str, str] = {}
+
+    def _put(raw_name, raw_color) -> None:
+        key = str(raw_name or "").strip().lower()
+        if not key or key in out:
+            return
+        text = str(raw_color or "").strip()
+        out[key] = text or _EXISTING_TAG_FALLBACK
+
+    rows = bottle.conn.execute(
+        """
+        SELECT t.tag_name AS name, c.color AS color
+        FROM tags t
+        LEFT JOIN tag_categories c ON c.category_id = t.category_id
+        """
+    ).fetchall()
+    for row in rows:
+        _put(row["name"], row["color"])
+    aliases = bottle.conn.execute(
+        """
+        SELECT a.alias AS name, c.color AS color
+        FROM tag_aliases a
+        JOIN tags t ON t.tag_id = a.tag_id
+        LEFT JOIN tag_categories c ON c.category_id = t.category_id
+        """
+    ).fetchall()
+    for row in aliases:
+        _put(row["name"], row["color"])
+    return out
+
+
 def remove_tag_from_image(
     bottle: Bottle, image_id: int, name: str
 ) -> list[str]:

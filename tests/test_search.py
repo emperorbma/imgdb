@@ -1,5 +1,6 @@
 from imgdb_app.search import (
     SEARCH_HELP,
+    existing_tag_colors,
     parse_range_sql,
     remove_tag_from_image,
     save_image_tags,
@@ -167,3 +168,44 @@ def test_search_meta_id_ext_rating_order(dummy_bottle):
     assert [r["image_id"] for r in desc] == [hi, lo]
     landscape = search_images(dummy_bottle, "order:landscape")
     assert [r["image_id"] for r in landscape] == [lo, hi]
+
+
+def test_existing_tag_colors_category_alias_and_plain(dummy_bottle):
+    dummy_bottle.conn.execute(
+        "INSERT INTO tags (tag_name, count, rating_id, category_id) "
+        "VALUES ('solo', 0, 1, 1)"
+    )
+    dummy_bottle.conn.execute(
+        "INSERT INTO tags (tag_name, count, rating_id, category_id) "
+        "VALUES ('plain', 0, 1, 0)"
+    )
+    dummy_bottle.conn.execute(
+        """
+        INSERT INTO tag_categories(
+            category_id, display_singular, display_plural, orig_id, color
+        ) VALUES (8, 'Blank', 'Blanks', 'blank', '')
+        """
+    )
+    dummy_bottle.conn.execute(
+        "INSERT INTO tags (tag_name, count, rating_id, category_id) "
+        "VALUES ('nocolor', 0, 1, 8)"
+    )
+    solo_id = dummy_bottle.conn.execute(
+        "SELECT tag_id FROM tags WHERE tag_name='solo'"
+    ).fetchone()[0]
+    dummy_bottle.conn.execute(
+        "INSERT INTO tag_aliases(alias, tag_id) VALUES ('onegirl', ?)",
+        (solo_id,),
+    )
+    # Same spelling as a real tag: the tag's own color wins.
+    dummy_bottle.conn.execute(
+        "INSERT INTO tag_aliases(alias, tag_id) VALUES ('plain', ?)",
+        (solo_id,),
+    )
+    dummy_bottle.conn.commit()
+    colors = existing_tag_colors(dummy_bottle)
+    assert colors["solo"] == "#cccc00"
+    assert colors["onegirl"] == "#cccc00"
+    assert colors["plain"] == "#888888"
+    assert colors["nocolor"] == "#888888"
+    assert "missing" not in colors

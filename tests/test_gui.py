@@ -1224,3 +1224,171 @@ def test_import_no_undoes_subdirectory_tags_on_existing_image(
     assert dummy_bottle.file_for(digest).is_file()
     dlg_yes.close()
     _pump(qapp)
+
+
+def test_readable_tag_color_holds_contrast(qapp):
+    from PyQt5.QtGui import QColor
+
+    from imgdb_app.gui import _contrast_ratio, _readable_on
+
+    white = QColor("#ffffff")
+    black = QColor("#000000")
+    yellow = QColor("#cccc00")
+    blue = QColor("#1a5fbf")
+    on_white = _readable_on(yellow, white)
+    assert on_white.name() != yellow.name()
+    assert _contrast_ratio(on_white, white) >= 3.0
+    assert _readable_on(blue, white).name() == blue.name()
+    assert _readable_on(yellow, black).name() == yellow.name()
+    on_black = _readable_on(blue, black)
+    assert _contrast_ratio(on_black, black) >= 3.0
+
+
+def _label_texts(layout):
+    from PyQt5.QtWidgets import QLabel
+
+    texts = []
+    for i in range(layout.count()):
+        widget = layout.itemAt(i).widget()
+        if isinstance(widget, QLabel):
+            texts.append(widget.text())
+    return texts
+
+
+def _preview_tags(dlg, prefix: str) -> str:
+    for i in range(dlg.preview.count()):
+        text = dlg.preview.item(i).text()
+        if text.startswith(prefix):
+            return text.split("→", 1)[1]
+    raise AssertionError(prefix)
+
+
+def test_import_folder_separates_lists_and_colors_existing_tags(
+    qapp, dummy_bottle, tmp_path
+):
+    """Directory tokens, then subdirectory names; existing tags are colored."""
+    from PyQt5.QtGui import QColor, QPalette
+
+    from imgdb_app.gui import ImportFolderDialog, _readable_on
+
+    dummy_bottle.conn.execute(
+        "INSERT INTO tags (tag_name, count, rating_id, category_id) "
+        "VALUES ('incoming', 0, 1, 1)"
+    )
+    dummy_bottle.conn.execute(
+        """
+        INSERT INTO tag_categories(
+            category_id, display_singular, display_plural, orig_id, color
+        ) VALUES (9, 'Character', 'Characters', 'character', '#1a5fbf')
+        """
+    )
+    dummy_bottle.conn.execute(
+        "INSERT INTO tags (tag_name, count, rating_id, category_id) "
+        "VALUES ('first_sub', 0, 1, 9)"
+    )
+    first_id = dummy_bottle.conn.execute(
+        "SELECT tag_id FROM tags WHERE tag_name='first_sub'"
+    ).fetchone()[0]
+    dummy_bottle.conn.execute(
+        "INSERT INTO tag_aliases(alias, tag_id) VALUES ('onegirl', ?)",
+        (first_id,),
+    )
+    dummy_bottle.conn.commit()
+
+    parent = tmp_path / "incoming"
+    keep = parent / "first_sub" / "keep.png"
+    alias = parent / "onegirl" / "alias.png"
+    leave = parent / "other" / "leave.png"
+    for path, color in (
+        (keep, (11, 11, 11)),
+        (alias, (12, 12, 12)),
+        (leave, (13, 13, 13)),
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (8, 8), color).save(path)
+
+    dlg = ImportFolderDialog(dummy_bottle, user_id=1)
+    dlg.show()
+    dlg.path_edit.setText(str(parent))
+    dlg._reload_segments()
+    dlg.layout().activate()
+    _pump(qapp)
+
+    assert dlg.path_group.title() == "Directory tokens"
+    assert dlg.sub_group.title() == "Subdirectory names"
+    assert "both lists" in dlg.existing_tag_note.text()
+    assert "already exist as tags" in dlg.existing_tag_note.text()
+    labels = [w.text() for w in dlg.findChildren(type(dlg.existing_tag_note))]
+    assert any("Path of the chosen folder" in text for text in labels)
+    assert any("Folders under the chosen folder" in text for text in labels)
+    order = dlg.layout()
+    assert order.indexOf(dlg.existing_tag_note) < order.indexOf(dlg.path_group)
+    assert order.indexOf(dlg.path_group) < order.indexOf(dlg.sub_group)
+    assert dlg.path_group.geometry().y() < dlg.sub_group.geometry().y()
+    assert "/" in _label_texts(dlg.path_row)
+    assert "/" not in _label_texts(dlg.sub_col)
+
+    path_names = [box.text() for box in dlg._path_boxes]
+    sub_names = [box.text() for box in dlg._subdir_boxes]
+    assert "incoming" in path_names
+    assert sub_names == ["first_sub", "onegirl", "other"]
+    assert set(path_names).isdisjoint(sub_names)
+    assert dlg._segment_boxes == dlg._path_boxes + dlg._subdir_boxes
+    assert all(not box.isChecked() for box in dlg._path_boxes)
+    assert all(box.isChecked() for box in dlg._subdir_boxes)
+
+    by_path = {box.text(): box for box in dlg._path_boxes}
+    by_sub = {box.text(): box for box in dlg._subdir_boxes}
+    background = dlg.palette().color(QPalette.Window)
+
+    def _shown(box, raw: str) -> None:
+        assert box.property("existingTag") is True
+        assert box.property("existingTagColor") == raw
+        display = _readable_on(QColor(raw), background).name()
+        assert box.property("existingTagDisplay") == display
+        assert display in box.styleSheet()
+        assert "Already a tag in this bottle" in box.toolTip()
+
+    _shown(by_path["incoming"], "#cccc00")
+    _shown(by_sub["first_sub"], "#1a5fbf")
+    _shown(by_sub["onegirl"], "#1a5fbf")
+    for box in dlg._path_boxes:
+        if box.text() != "incoming":
+            assert box.property("existingTag") is False
+            assert box.styleSheet() == ""
+            assert "Already a tag" not in box.toolTip()
+    assert by_sub["other"].property("existingTag") is False
+    assert by_sub["other"].styleSheet() == ""
+    assert by_sub["other"].toolTip() == "Tag"
+
+    assert "first_sub" in _preview_tags(dlg, "first_sub/keep.png")
+    assert "incoming" not in _preview_tags(dlg, "first_sub/keep.png")
+    assert "onegirl" not in _preview_tags(dlg, "first_sub/keep.png")
+    assert "onegirl" in _preview_tags(dlg, "onegirl/alias.png")
+    by_path["incoming"].setChecked(True)
+    _pump(qapp)
+    assert "incoming" in _preview_tags(dlg, "first_sub/keep.png")
+    assert "incoming" in _preview_tags(dlg, "other/leave.png")
+    by_sub["first_sub"].setChecked(False)
+    _pump(qapp)
+    kept = _preview_tags(dlg, "first_sub/keep.png")
+    assert "first_sub" not in kept
+    assert "incoming" in kept
+    assert "Masked" in by_sub["first_sub"].toolTip()
+    assert "Already a tag in this bottle" in by_sub["first_sub"].toolTip()
+    dlg.close()
+    _pump(qapp)
+
+    flat = tmp_path / "flat"
+    flat.mkdir()
+    Image.new("RGB", (8, 8), (1, 2, 3)).save(flat / "a.png")
+    dlg_flat = ImportFolderDialog(dummy_bottle, user_id=1)
+    dlg_flat.path_edit.setText(str(flat))
+    dlg_flat._reload_segments()
+    _pump(qapp)
+    assert dlg_flat._subdir_boxes == []
+    assert dlg_flat._path_boxes
+    assert all(not box.isChecked() for box in dlg_flat._path_boxes)
+    assert "(no subdirectories)" in _label_texts(dlg_flat.sub_col)
+    dlg_flat.close()
+    _pump(qapp)

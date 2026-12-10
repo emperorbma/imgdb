@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from PyQt5.QtCore import QEvent, QSize, Qt, QTimer, QUrl
-from PyQt5.QtGui import QBrush, QColor, QIcon, QKeySequence, QMovie, QPixmap
+from PyQt5.QtGui import QBrush, QColor, QIcon, QKeySequence, QMovie, QPalette, QPixmap
 from PyQt5.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -15,6 +15,7 @@ from PyQt5.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
+    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
@@ -111,8 +112,8 @@ from .import_folder import (
     delete_imported_inputs,
     import_folder,
     plan_import,
+    segment_check_groups,
     successful_input_paths,
-    suggest_segment_checks,
 )
 from .transfer import MissingTags, delete_image, plan_transfer, transfer_image
 from .query import default_select_sql, list_tables, run_sql
@@ -128,6 +129,7 @@ from .nav import (
 )
 from .search import (
     SEARCH_HELP,
+    existing_tag_colors,
     remove_tag_from_image,
     resolve_existing_tag_id,
     save_image_tags,
@@ -2591,28 +2593,73 @@ class UsersEditorDialog(QDialog):
         self._reload_table()
 
 
+def _srgb_channel(value: int) -> float:
+    s = value / 255.0
+    if s <= 0.04045:
+        return s / 12.92
+    return ((s + 0.055) / 1.055) ** 2.4
+
+
+def _relative_luminance(color: QColor) -> float:
+    return (
+        0.2126 * _srgb_channel(color.red())
+        + 0.7152 * _srgb_channel(color.green())
+        + 0.0722 * _srgb_channel(color.blue())
+    )
+
+
+def _contrast_ratio(fg: QColor, bg: QColor) -> float:
+    lighter = max(_relative_luminance(fg), _relative_luminance(bg))
+    darker = min(_relative_luminance(fg), _relative_luminance(bg))
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def _readable_on(fg: QColor, bg: QColor) -> QColor:
+    """Keep the category hue, and shift it until the label stays readable."""
+    if _contrast_ratio(fg, bg) >= 3.0:
+        return QColor(fg)
+    toward = (
+        QColor("#000000")
+        if _relative_luminance(bg) >= 0.5
+        else QColor("#ffffff")
+    )
+    cur = QColor(fg)
+    for _ in range(10):
+        cur = QColor(
+            (cur.red() * 2 + toward.red()) // 3,
+            (cur.green() * 2 + toward.green()) // 3,
+            (cur.blue() * 2 + toward.blue()) // 3,
+        )
+        if _contrast_ratio(cur, bg) >= 3.0:
+            return cur
+    return cur
+
+
 class ImportFolderDialog(QDialog):
-    """Pick a folder, tick path tokens that should become tags, preview, import."""
+    """Pick a folder, tick path tokens and subdirectory names, preview, import."""
 
     def __init__(self, bottle: Bottle, user_id: int = 2, parent=None):
         super().__init__(parent)
         self.bottle = bottle
         self.user_id = user_id
         self.result = None
+        self._path_boxes: list[QCheckBox] = []
+        self._subdir_boxes: list[QCheckBox] = []
         self._segment_boxes: list[QCheckBox] = []
         self._excluded: set[Path] = set()
         self._source_key: Path | None = None
         self.setWindowTitle("Import folder")
-        self.resize(720, 560)
+        self.resize(760, 800)
         layout = QVBoxLayout(self)
 
-        layout.addWidget(
-            QLabel(
-                "Import media under a folder. That folder stays the root. "
-                "Check path segments that should become tags; subfolder names "
-                "are tag tokens. Uncheck a file in the preview to leave it out."
-            )
+        intro = QLabel(
+            "Import media under a folder. That folder stays the root. "
+            "Directory tokens are one list. Subdirectory names are a "
+            "separate list after them. Uncheck a file in the preview to "
+            "leave it out."
         )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
 
         path_row = QHBoxLayout()
         self.path_edit = QLineEdit()
@@ -2624,18 +2671,57 @@ class ImportFolderDialog(QDialog):
         path_row.addWidget(browse)
         layout.addLayout(path_row)
 
-        layout.addWidget(QLabel("Path tokens (checked = tag):"))
-        self.seg_host = QWidget()
-        self.seg_row = QHBoxLayout(self.seg_host)
-        self.seg_row.setContentsMargins(0, 0, 0, 0)
-        self.seg_row.addStretch(1)
-        seg_scroll = QScrollArea()
-        seg_scroll.setWidgetResizable(True)
-        seg_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        seg_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        seg_scroll.setFixedHeight(52)
-        seg_scroll.setWidget(self.seg_host)
-        layout.addWidget(seg_scroll)
+        self.existing_tag_note = QLabel(
+            "In both lists, colored names already exist as tags in this bottle."
+        )
+        self.existing_tag_note.setObjectName("existingTagNote")
+        self.existing_tag_note.setWordWrap(True)
+        layout.addWidget(self.existing_tag_note)
+
+        self.path_group = QGroupBox("Directory tokens")
+        self.path_group.setObjectName("pathGroup")
+        path_outer = QVBoxLayout(self.path_group)
+        path_caption = QLabel(
+            "Path of the chosen folder. A checked part tags every file. "
+            "Starts unchecked."
+        )
+        path_caption.setWordWrap(True)
+        path_outer.addWidget(path_caption)
+        self.path_host = QWidget()
+        self.path_row = QHBoxLayout(self.path_host)
+        self.path_row.setContentsMargins(0, 0, 0, 0)
+        self.path_row.addStretch(1)
+        path_scroll = QScrollArea()
+        path_scroll.setWidgetResizable(True)
+        path_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        path_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        path_scroll.setFixedHeight(52)
+        path_scroll.setWidget(self.path_host)
+        path_outer.addWidget(path_scroll)
+        layout.addWidget(self.path_group)
+
+        self.sub_group = QGroupBox("Subdirectory names")
+        self.sub_group.setObjectName("subGroup")
+        sub_outer = QVBoxLayout(self.sub_group)
+        sub_caption = QLabel(
+            "Folders under the chosen folder. Each name starts checked."
+        )
+        sub_caption.setWordWrap(True)
+        sub_outer.addWidget(sub_caption)
+        self.sub_host = QWidget()
+        self.sub_col = QVBoxLayout(self.sub_host)
+        self.sub_col.setContentsMargins(0, 0, 0, 0)
+        self.sub_col.setSpacing(2)
+        self.sub_col.addStretch(1)
+        sub_scroll = QScrollArea()
+        sub_scroll.setWidgetResizable(True)
+        sub_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        sub_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        sub_scroll.setMinimumHeight(112)
+        sub_scroll.setMaximumHeight(140)
+        sub_scroll.setWidget(self.sub_host)
+        sub_outer.addWidget(sub_scroll)
+        layout.addWidget(self.sub_group)
 
         self.dup_box = QCheckBox(
             "If hash already exists, still apply path tags to that image"
@@ -2665,6 +2751,7 @@ class ImportFolderDialog(QDialog):
             QLabel("Predictive view (uncheck a file to leave it out):")
         )
         self.preview = QListWidget()
+        self.preview.setMinimumHeight(120)
         self.preview.itemChanged.connect(self._preview_toggled)
         layout.addWidget(self.preview, 1)
 
@@ -2701,13 +2788,82 @@ class ImportFolderDialog(QDialog):
     def _segment_checks(self) -> list[tuple[str, bool]]:
         return [(b.text(), b.isChecked()) for b in self._segment_boxes]
 
-    def _clear_segments(self) -> None:
-        while self.seg_row.count():
-            item = self.seg_row.takeAt(0)
+    def _clear_layout(self, layout) -> None:
+        while layout.count():
+            item = layout.takeAt(0)
             w = item.widget()
             if w is not None:
                 w.deleteLater()
+
+    def _clear_segments(self) -> None:
+        self._clear_layout(self.path_row)
+        self._clear_layout(self.sub_col)
+        self._path_boxes = []
+        self._subdir_boxes = []
         self._segment_boxes = []
+
+    def _paint_existing_tag(
+        self, box: QCheckBox, raw_color: str | None, background: QColor
+    ) -> None:
+        """Color a token whose name is already a tag. Others stay plain."""
+        existing = bool(raw_color)
+        display = ""
+        stored = ""
+        if existing:
+            color = QColor(str(raw_color).strip())
+            if not color.isValid():
+                color = QColor("#888888")
+            stored = color.name()
+            display = _readable_on(color, background).name()
+            box.setStyleSheet(f"QCheckBox {{ color: {display}; }}")
+        else:
+            box.setStyleSheet("")
+        box.setProperty("existingTag", existing)
+        box.setProperty("existingTagColor", stored)
+        box.setProperty("existingTagDisplay", display)
+
+        def _tip(
+            checked: bool,
+            box: QCheckBox = box,
+            existing: bool = existing,
+        ) -> None:
+            if checked:
+                text = "Tag"
+            else:
+                text = "Masked (not a tag) — toggle to change"
+            if existing:
+                text += ". Already a tag in this bottle"
+            box.setToolTip(text)
+
+        _tip(box.isChecked())
+        box.toggled.connect(_tip)
+
+    def _fill_token_boxes(
+        self,
+        layout,
+        checks: list[tuple[str, bool]],
+        colors: dict[str, str],
+        background: QColor,
+        *,
+        separators: bool,
+    ) -> list[QCheckBox]:
+        boxes: list[QCheckBox] = []
+        for i, (name, checked) in enumerate(checks):
+            if separators and i:
+                slash = QLabel("/")
+                slash.setStyleSheet("color: gray;")
+                layout.addWidget(slash)
+            box = QCheckBox(name)
+            box.setChecked(checked)
+            self._paint_existing_tag(
+                box, colors.get(name.strip().lower()), background
+            )
+            box.toggled.connect(self._update_preview)
+            layout.addWidget(box)
+            boxes.append(box)
+        if separators:
+            layout.addStretch(1)
+        return boxes
 
     def _remember_source(self, source: Path | None) -> None:
         key: Path | None = None
@@ -2725,30 +2881,34 @@ class ImportFolderDialog(QDialog):
         source = self._source()
         self._remember_source(source)
         if source is None:
-            self.seg_row.addStretch(1)
+            self.path_row.addStretch(1)
+            self.sub_col.addStretch(1)
             self._update_preview()
             return
         try:
-            checks = suggest_segment_checks(source)
+            path_checks, sub_checks = segment_check_groups(source)
         except Exception as exc:
             self.status.setText(str(exc))
-            self.seg_row.addStretch(1)
+            self.path_row.addStretch(1)
+            self.sub_col.addStretch(1)
             self._update_preview()
             return
-        for i, (name, checked) in enumerate(checks):
-            if i:
-                slash = QLabel("/")
-                slash.setStyleSheet("color: gray;")
-                self.seg_row.addWidget(slash)
-            box = QCheckBox(name)
-            box.setChecked(checked)
-            box.setToolTip(
-                "Tag" if checked else "Masked (not a tag) — toggle to change"
+        colors = existing_tag_colors(self.bottle)
+        background = self.palette().color(QPalette.Window)
+        self._path_boxes = self._fill_token_boxes(
+            self.path_row, path_checks, colors, background, separators=True
+        )
+        if sub_checks:
+            self._subdir_boxes = self._fill_token_boxes(
+                self.sub_col, sub_checks, colors, background, separators=False
             )
-            box.toggled.connect(self._update_preview)
-            self.seg_row.addWidget(box)
-            self._segment_boxes.append(box)
-        self.seg_row.addStretch(1)
+        else:
+            empty = QLabel("(no subdirectories)")
+            empty.setStyleSheet("color: gray;")
+            self.sub_col.addWidget(empty)
+            self._subdir_boxes = []
+        self.sub_col.addStretch(1)
+        self._segment_boxes = self._path_boxes + self._subdir_boxes
         self._update_preview()
 
     def _preview_root(self, source: Path) -> Path:
