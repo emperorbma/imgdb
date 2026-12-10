@@ -28,7 +28,7 @@ Python `imgdb` lives here.
 | Video overlay (pause, seek, volume; starts paused; Space toggles) | Yes (viewer; tests) |
 | Import folder (chosen folder stays the root; subdir names are tag tokens; path checklist + preview) | Yes (Tools → Import Folder…; after Window; tests) |
 | Import preview can leave individual files out | Yes (Import Folder; tests) |
-| Import delete input files after success (confirm; default off) | Yes (Import Folder; tests) |
+| Import delete input files after success (confirm; default off; No cancels the import, including subdirectory tags) | Yes (Import Folder; tests) |
 | Session last browse dir (import/save/add/replace/find-by-file; starts at `$HOME`) | Yes (tests) |
 | Open File (external viewer) | Yes (xdg-open / QDesktopServices) |
 | Add File (MD5, copy into `XX/<md5>`, dedup) | Yes (viewer + main; tests) |
