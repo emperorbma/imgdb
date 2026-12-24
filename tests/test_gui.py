@@ -1392,3 +1392,214 @@ def test_import_folder_separates_lists_and_colors_existing_tags(
     assert "(no subdirectories)" in _label_texts(dlg_flat.sub_col)
     dlg_flat.close()
     _pump(qapp)
+
+
+def test_import_dialog_defaults_to_single_file_and_offers_three_modes(
+    qapp, dummy_bottle
+):
+    from imgdb_app.gui import ImportDialog
+
+    dlg = ImportDialog(dummy_bottle, user_id=1)
+    dlg.show()
+    _pump(qapp)
+    assert dlg.current_mode() == ImportDialog.MODE_FILE
+    assert dlg.mode_file.isChecked()
+    assert not dlg.mode_folder.isChecked()
+    assert not dlg.mode_filename.isChecked()
+    dlg.close()
+    _pump(qapp)
+
+    win = Main(dummy_bottle, _admin())
+    win.show()
+    _pump(qapp)
+    menu_texts = [
+        act.text().replace("&", "")
+        for top in win.menuBar().actions()
+        if top.menu() is not None
+        for act in top.menu().actions()
+    ]
+    assert "Import…" in menu_texts
+    assert "Import Folder…" in menu_texts
+    win.close()
+    _pump(qapp)
+
+
+def test_import_single_file_adds_without_filename_tags(
+    qapp, dummy_bottle, tmp_path, monkeypatch
+):
+    from PyQt5.QtWidgets import QMessageBox
+
+    from imgdb_app.gui import ImportDialog
+
+    infos: list[str] = []
+
+    def _info(*args, **kwargs):
+        text = args[2] if len(args) > 2 else kwargs.get("text", "")
+        infos.append(str(text))
+        return QMessageBox.Ok
+
+    monkeypatch.setattr(QMessageBox, "information", _info)
+    path = tmp_path / "yande.re 7 solo long_hair.png"
+    Image.new("RGB", (8, 8), (31, 32, 33)).save(path)
+    dlg = ImportDialog(dummy_bottle, user_id=1)
+    dlg.file_edit.setText(str(path))
+    dlg._import()
+    _pump(qapp)
+    assert dlg.result is not None
+    assert dlg.result.added_count == 1
+    iid = dlg.result.added[0][1]
+    assert tags_for_image(dummy_bottle, iid) == []
+    rec = get_image(dummy_bottle, iid)
+    assert rec is not None
+    assert rec["filename"] == path.name
+    assert infos and "Added 1" in infos[-1]
+    dlg.close()
+    _pump(qapp)
+
+
+def test_import_filename_tags_toggle_redo_and_uncheck_all(
+    qapp, dummy_bottle, tmp_path, monkeypatch
+):
+    from PyQt5.QtWidgets import QMessageBox
+
+    from imgdb_app.gui import ImportDialog
+
+    infos: list[str] = []
+
+    def _info(*args, **kwargs):
+        text = args[2] if len(args) > 2 else kwargs.get("text", "")
+        infos.append(str(text))
+        return QMessageBox.Ok
+
+    monkeypatch.setattr(QMessageBox, "information", _info)
+    dummy_bottle.conn.execute(
+        "INSERT INTO tags (tag_name, count, rating_id, category_id) "
+        "VALUES ('solo', 0, 1, 1)"
+    )
+    dummy_bottle.conn.commit()
+
+    path = tmp_path / "yande.re 428425 adachi_shingo heels solo.png"
+    Image.new("RGB", (8, 8), (41, 42, 43)).save(path)
+    dlg = ImportDialog(dummy_bottle, user_id=1)
+    dlg.show()
+    dlg.mode_filename.setChecked(True)
+    dlg.filename_edit.setText(str(path))
+    dlg._reload_filename_tags()
+    _pump(qapp)
+    assert dlg.current_mode() == ImportDialog.MODE_FILENAME
+    by = {box.text(): box for box in dlg._filename_boxes}
+    assert list(by) == ["adachi_shingo", "heels", "solo"]
+    assert all(box.isChecked() for box in dlg._filename_boxes)
+    assert "Board-style filename" in dlg.filename_note.text()
+    assert by["solo"].property("existingTag") is True
+    by["heels"].setChecked(False)
+    _pump(qapp)
+    assert dlg.filename_checks() == [
+        ("adachi_shingo", True),
+        ("heels", False),
+        ("solo", True),
+    ]
+    dlg.uncheck_all_btn.click()
+    _pump(qapp)
+    assert all(not box.isChecked() for box in dlg._filename_boxes)
+    dlg.redo_btn.click()
+    _pump(qapp)
+    assert all(box.isChecked() for box in dlg._filename_boxes)
+    by = {box.text(): box for box in dlg._filename_boxes}
+    by["heels"].setChecked(False)
+    dlg._import()
+    _pump(qapp)
+    assert dlg.result is not None
+    iid = dlg.result.added[0][1]
+    names = [t[3] for t in tags_for_image(dummy_bottle, iid)]
+    assert names == ["adachi_shingo", "solo"]
+    assert "heels" not in names
+    rec = get_image(dummy_bottle, iid)
+    assert rec is not None
+    assert rec["filename"] == path.name
+    dlg.close()
+    _pump(qapp)
+
+
+def test_import_filename_plain_name_starts_off_and_still_imports(
+    qapp, dummy_bottle, tmp_path, monkeypatch
+):
+    from PyQt5.QtWidgets import QMessageBox
+
+    from imgdb_app.gui import ImportDialog
+
+    monkeypatch.setattr(
+        QMessageBox, "information", lambda *args, **kwargs: QMessageBox.Ok
+    )
+    path = tmp_path / "vacation_shot.png"
+    Image.new("RGB", (8, 8), (51, 52, 53)).save(path)
+    dlg = ImportDialog(dummy_bottle, user_id=1)
+    dlg.mode_filename.setChecked(True)
+    dlg.filename_edit.setText(str(path))
+    dlg._reload_filename_tags()
+    _pump(qapp)
+    assert [box.text() for box in dlg._filename_boxes] == ["vacation", "shot"]
+    assert all(not box.isChecked() for box in dlg._filename_boxes)
+    assert "not a board-style tag dump" in dlg.filename_note.text()
+    assert "Uncheck all" in dlg.filename_note.text()
+    dlg._import()
+    _pump(qapp)
+    assert dlg.result is not None
+    iid = dlg.result.added[0][1]
+    assert tags_for_image(dummy_bottle, iid) == []
+    rec = get_image(dummy_bottle, iid)
+    assert rec is not None
+    assert rec["filename"] == "vacation_shot.png"
+    dlg.close()
+    _pump(qapp)
+
+    tagged = tmp_path / "night_walk.png"
+    Image.new("RGB", (8, 8), (54, 55, 56)).save(tagged)
+    dlg2 = ImportDialog(dummy_bottle, user_id=1)
+    dlg2.mode_filename.setChecked(True)
+    dlg2.filename_edit.setText(str(tagged))
+    dlg2._reload_filename_tags()
+    dlg2._filename_boxes[0].setChecked(True)
+    dlg2._import()
+    _pump(qapp)
+    iid2 = dlg2.result.added[0][1]
+    assert [t[3] for t in tags_for_image(dummy_bottle, iid2)] == ["night"]
+    dlg2.close()
+    _pump(qapp)
+
+
+def test_import_dialog_folder_mode_keeps_directory_tokens(
+    qapp, dummy_bottle, tmp_path, monkeypatch
+):
+    from PyQt5.QtWidgets import QMessageBox
+
+    from imgdb_app.gui import ImportDialog
+
+    monkeypatch.setattr(
+        QMessageBox, "information", lambda *args, **kwargs: QMessageBox.Ok
+    )
+    parent = tmp_path / "incoming"
+    keep = parent / "first_sub" / "keep.png"
+    keep.parent.mkdir(parents=True)
+    Image.new("RGB", (8, 8), (61, 62, 63)).save(keep)
+    dlg = ImportDialog(dummy_bottle, user_id=1)
+    dlg.show()
+    dlg.mode_folder.setChecked(True)
+    _pump(qapp)
+    assert dlg.current_mode() == ImportDialog.MODE_FOLDER
+    folder = dlg.folder_dlg
+    folder.path_edit.setText(str(parent))
+    folder._reload_segments()
+    _pump(qapp)
+    by = {box.text(): box.isChecked() for box in folder._segment_boxes}
+    assert by["incoming"] is False
+    assert by["first_sub"] is True
+    assert folder.path_group.title() == "Directory tokens"
+    assert folder.sub_group.title() == "Subdirectory names"
+    dlg._import()
+    _pump(qapp)
+    assert dlg.result is not None
+    iid = dlg.result.added[0][1]
+    assert "first_sub" in [t[3] for t in tags_for_image(dummy_bottle, iid)]
+    dlg.close()
+    _pump(qapp)
