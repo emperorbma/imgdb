@@ -27,6 +27,7 @@ from PyQt5.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
+    QRadioButton,
     QScrollArea,
     QShortcut,
     QSizePolicy,
@@ -108,9 +109,16 @@ from .session_dirs import (
     session_transfer_dest,
     session_transfer_options,
 )
+from .filename_tags import (
+    checked_filename_tags,
+    parse_filename_tags,
+    suggest_filename_checks,
+)
 from .import_folder import (
+    IMPORT_EXTS,
     delete_imported_inputs,
     import_folder,
+    import_one_file,
     plan_import,
     segment_check_groups,
     successful_input_paths,
@@ -3174,6 +3182,409 @@ class ImportFolderDialog(QDialog):
         return note
 
 
+def _media_file_filter() -> str:
+    exts = " ".join(f"*{ext}" for ext in sorted(IMPORT_EXTS))
+    return f"Media ({exts});;All files (*)"
+
+
+class ImportDialog(QDialog):
+    """Import one file, a folder, or one file with tags parsed from its name."""
+
+    MODE_FILE = "file"
+    MODE_FOLDER = "folder"
+    MODE_FILENAME = "filename"
+
+    def __init__(self, bottle: Bottle, user_id: int = 2, parent=None):
+        super().__init__(parent)
+        self.bottle = bottle
+        self.user_id = user_id
+        self.result = None
+        self._filename_boxes: list[QCheckBox] = []
+        self.setWindowTitle("Import")
+        self.resize(760, 820)
+        layout = QVBoxLayout(self)
+
+        intro = QLabel(
+            "Choose how to import. Single file is the default. Folder import "
+            "keeps directory tokens and subdirectory names. Filename tags "
+            "are suggestions parsed from the name of the file you pick."
+        )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+
+        mode_row = QHBoxLayout()
+        self.mode_file = QRadioButton("Single file")
+        self.mode_folder = QRadioButton("Folder")
+        self.mode_filename = QRadioButton("Single file, tags from filename")
+        self.mode_file.setChecked(True)
+        self.mode_file.setToolTip("Import one file with no tags from the name")
+        self.mode_folder.setToolTip(
+            "Import a folder. Directory tokens, subdirectory names, "
+            "file toggles, and delete-inputs stay as they are."
+        )
+        self.mode_filename.setToolTip(
+            "Import one file and suggest tags parsed from its filename"
+        )
+        mode_row.addWidget(self.mode_file)
+        mode_row.addWidget(self.mode_folder)
+        mode_row.addWidget(self.mode_filename)
+        mode_row.addStretch(1)
+        layout.addLayout(mode_row)
+
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self._build_file_page())
+        self.folder_dlg = ImportFolderDialog(
+            bottle, user_id=user_id, parent=self
+        )
+        self.folder_dlg.setWindowFlags(Qt.Widget)
+        self.folder_dlg._buttons.hide()
+        self.stack.addWidget(self.folder_dlg)
+        self.stack.addWidget(self._build_filename_page())
+        layout.addWidget(self.stack, 1)
+
+        self.status = QLabel("Choose a file to import.")
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.Ok | QDialogButtonBox.Cancel
+        )
+        buttons.button(QDialogButtonBox.Ok).setText("Import")
+        buttons.accepted.connect(self._import)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self._buttons = buttons
+
+        self.mode_file.toggled.connect(self._mode_changed)
+        self.mode_folder.toggled.connect(self._mode_changed)
+        self.mode_filename.toggled.connect(self._mode_changed)
+        self._mode_changed()
+
+    def current_mode(self) -> str:
+        if self.mode_folder.isChecked():
+            return self.MODE_FOLDER
+        if self.mode_filename.isChecked():
+            return self.MODE_FILENAME
+        return self.MODE_FILE
+
+    def _build_file_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        caption = QLabel(
+            "Import one media file. Tags from the filename are not applied."
+        )
+        caption.setWordWrap(True)
+        layout.addWidget(caption)
+        path_row = QHBoxLayout()
+        self.file_edit = QLineEdit()
+        self.file_edit.setPlaceholderText("file to import")
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(self._browse_file)
+        path_row.addWidget(self.file_edit, 1)
+        path_row.addWidget(browse)
+        layout.addLayout(path_row)
+        layout.addStretch(1)
+        return page
+
+    def _build_filename_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        caption = QLabel(
+            "Import one file. Tags are parsed from the filename you picked, "
+            "not fetched from a board. Uncheck a suggestion to leave it off. "
+            "Redo suggestions parses that same file again."
+        )
+        caption.setWordWrap(True)
+        layout.addWidget(caption)
+        path_row = QHBoxLayout()
+        self.filename_edit = QLineEdit()
+        self.filename_edit.setPlaceholderText("file whose name may hold tags")
+        self.filename_edit.editingFinished.connect(self._reload_filename_tags)
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(self._browse_filename)
+        path_row.addWidget(self.filename_edit, 1)
+        path_row.addWidget(browse)
+        layout.addLayout(path_row)
+
+        self.filename_note = QLabel(
+            "Pick a file to parse tag suggestions from its name."
+        )
+        self.filename_note.setWordWrap(True)
+        layout.addWidget(self.filename_note)
+
+        btn_row = QHBoxLayout()
+        self.redo_btn = QPushButton("Redo suggestions")
+        self.redo_btn.setToolTip(
+            "Parse tags from this file's name again and reset the toggles"
+        )
+        self.redo_btn.clicked.connect(self._reload_filename_tags)
+        self.check_all_btn = QPushButton("Check all")
+        self.check_all_btn.clicked.connect(lambda: self._set_filename_checks(True))
+        self.uncheck_all_btn = QPushButton("Uncheck all")
+        self.uncheck_all_btn.setToolTip("Turn every filename tag suggestion off")
+        self.uncheck_all_btn.clicked.connect(
+            lambda: self._set_filename_checks(False)
+        )
+        btn_row.addWidget(self.redo_btn)
+        btn_row.addWidget(self.check_all_btn)
+        btn_row.addWidget(self.uncheck_all_btn)
+        btn_row.addStretch(1)
+        layout.addLayout(btn_row)
+
+        self.filename_group = QGroupBox("Filename tag suggestions")
+        group_outer = QVBoxLayout(self.filename_group)
+        self.filename_host = QWidget()
+        self.filename_col = QVBoxLayout(self.filename_host)
+        self.filename_col.setContentsMargins(0, 0, 0, 0)
+        self.filename_col.setSpacing(2)
+        self.filename_col.addStretch(1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setMinimumHeight(140)
+        scroll.setWidget(self.filename_host)
+        group_outer.addWidget(scroll)
+        layout.addWidget(self.filename_group, 1)
+
+        self.filename_dup_box = QCheckBox(
+            "If hash already exists, still apply checked filename tags to that image"
+        )
+        layout.addWidget(self.filename_dup_box)
+        return page
+
+    def _mode_changed(self, *_args) -> None:
+        mode = self.current_mode()
+        if mode == self.MODE_FOLDER:
+            self.stack.setCurrentWidget(self.folder_dlg)
+            self.status.setText("Choose a folder to scan.")
+            self.folder_dlg.show()
+            return
+        if mode == self.MODE_FILENAME:
+            self.stack.setCurrentIndex(2)
+            self._reload_filename_tags()
+            return
+        self.stack.setCurrentIndex(0)
+        self.status.setText("Choose a file to import.")
+
+    def _browse_start(self, typed: str) -> str:
+        return typed or str(session_browse_dir())
+
+    def _browse_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Import file",
+            self._browse_start(self.file_edit.text().strip()),
+            _media_file_filter(),
+        )
+        if not path:
+            return
+        remember_session_dir(path)
+        self.file_edit.setText(path)
+
+    def _browse_filename(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Import file with filename tags",
+            self._browse_start(self.filename_edit.text().strip()),
+            _media_file_filter(),
+        )
+        if not path:
+            return
+        remember_session_dir(path)
+        self.filename_edit.setText(path)
+        self._reload_filename_tags()
+
+    def _file_path(self, edit: QLineEdit) -> Path | None:
+        raw = edit.text().strip()
+        if not raw:
+            return None
+        path = Path(raw).expanduser()
+        return path if path.is_file() else None
+
+    def _clear_filename_boxes(self) -> None:
+        while self.filename_col.count():
+            item = self.filename_col.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        self._filename_boxes = []
+
+    def _paint_filename_tag(
+        self, box: QCheckBox, raw_color: str | None, background: QColor
+    ) -> None:
+        existing = bool(raw_color)
+        if existing:
+            color = QColor(str(raw_color).strip())
+            if not color.isValid():
+                color = QColor("#888888")
+            display = _readable_on(color, background).name()
+            box.setStyleSheet(f"QCheckBox {{ color: {display}; }}")
+            box.setToolTip("Already a tag in this bottle")
+        else:
+            box.setStyleSheet("")
+            box.setToolTip("Filename tag suggestion")
+        box.setProperty("existingTag", existing)
+
+        def _tip(checked: bool, box: QCheckBox = box, existing: bool = existing) -> None:
+            if checked:
+                text = "Tag"
+            else:
+                text = "Off — toggle to apply this suggestion"
+            if existing:
+                text += ". Already a tag in this bottle"
+            box.setToolTip(text)
+
+        _tip(box.isChecked())
+        box.toggled.connect(_tip)
+
+    def _reload_filename_tags(self) -> None:
+        self._clear_filename_boxes()
+        path = self._file_path(self.filename_edit)
+        if path is None:
+            self.filename_col.addStretch(1)
+            self.filename_note.setText(
+                "Pick a file to parse tag suggestions from its name."
+            )
+            self.status.setText("Choose a file to import.")
+            return
+        parsed = parse_filename_tags(path.name)
+        checks = suggest_filename_checks(path.name)
+        colors = existing_tag_colors(self.bottle)
+        background = self.palette().color(QPalette.Window)
+        if parsed.board_style:
+            self.filename_note.setText(
+                "Board-style filename. Suggestions start on. "
+                "Uncheck a tag to leave it off, or Uncheck all."
+            )
+        elif checks:
+            self.filename_note.setText(
+                "This name is not a board-style tag dump. "
+                "Tokens from the filename are listed and start off. "
+                "Check any you want, or Uncheck all to leave them off."
+            )
+        else:
+            self.filename_note.setText(
+                "No tag tokens were parsed from this filename. "
+                "The file can still be imported."
+            )
+        if checks:
+            for name, checked in checks:
+                box = QCheckBox(name)
+                box.setChecked(checked)
+                self._paint_filename_tag(
+                    box, colors.get(name.strip().lower()), background
+                )
+                self.filename_col.addWidget(box)
+                self._filename_boxes.append(box)
+        else:
+            empty = QLabel("(no filename tags)")
+            empty.setStyleSheet("color: gray;")
+            self.filename_col.addWidget(empty)
+        self.filename_col.addStretch(1)
+        on = sum(1 for box in self._filename_boxes if box.isChecked())
+        self.status.setText(
+            f"{on} of {len(self._filename_boxes)} filename tag suggestion(s) on."
+        )
+
+    def _set_filename_checks(self, checked: bool) -> None:
+        for box in self._filename_boxes:
+            box.setChecked(checked)
+        on = sum(1 for box in self._filename_boxes if box.isChecked())
+        self.status.setText(
+            f"{on} of {len(self._filename_boxes)} filename tag suggestion(s) on."
+        )
+
+    def filename_checks(self) -> list[tuple[str, bool]]:
+        return [(box.text(), box.isChecked()) for box in self._filename_boxes]
+
+    def _import(self) -> None:
+        mode = self.current_mode()
+        if mode == self.MODE_FOLDER:
+            self.folder_dlg._import()
+            if self.folder_dlg.result is not None:
+                self.result = self.folder_dlg.result
+                self.accept()
+            return
+        if mode == self.MODE_FILENAME:
+            self._import_filename()
+            return
+        self._import_single()
+
+    def _finish_one(self, result, *, left_tags: str) -> None:
+        self.result = result
+        if result.errors and not result.added and not result.tagged_existing:
+            self.result = None
+            QMessageBox.warning(self, "imgdb", result.errors[0][1])
+            return
+        parts = [f"Added {result.added_count}"]
+        if result.skipped_dup:
+            parts.append(f"skipped duplicates {len(result.skipped_dup)}")
+        if result.tagged_existing_count:
+            parts.append(f"tagged existing {result.tagged_existing_count}")
+        if result.errors:
+            parts.append(f"errors {len(result.errors)}")
+        if left_tags:
+            parts.append(left_tags)
+        QMessageBox.information(self, "imgdb", "; ".join(parts) + ".")
+        self.accept()
+
+    def _import_single(self) -> None:
+        path = self._file_path(self.file_edit)
+        if path is None:
+            QMessageBox.warning(self, "imgdb", "Choose an existing file.")
+            return
+        ext = "." + path.suffix.lstrip(".").lower()
+        if ext not in IMPORT_EXTS:
+            QMessageBox.warning(self, "imgdb", "Choose a media file.")
+            return
+        remember_session_dir(path)
+        self._buttons.setEnabled(False)
+        self.status.setText("Importing…")
+        QApplication.processEvents()
+        try:
+            result = import_one_file(
+                self.bottle, path, tags=(), user_id=self.user_id
+            )
+        except Exception as exc:
+            self._buttons.setEnabled(True)
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        self._buttons.setEnabled(True)
+        self._finish_one(result, left_tags="")
+
+    def _import_filename(self) -> None:
+        path = self._file_path(self.filename_edit)
+        if path is None:
+            QMessageBox.warning(self, "imgdb", "Choose an existing file.")
+            return
+        ext = "." + path.suffix.lstrip(".").lower()
+        if ext not in IMPORT_EXTS:
+            QMessageBox.warning(self, "imgdb", "Choose a media file.")
+            return
+        remember_session_dir(path)
+        tags = checked_filename_tags(self.filename_checks())
+        on_dup = "tag" if self.filename_dup_box.isChecked() else "skip"
+        self._buttons.setEnabled(False)
+        self.status.setText("Importing…")
+        QApplication.processEvents()
+        try:
+            result = import_one_file(
+                self.bottle,
+                path,
+                tags=tags,
+                user_id=self.user_id,
+                on_duplicate=on_dup,
+            )
+        except Exception as exc:
+            self._buttons.setEnabled(True)
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        self._buttons.setEnabled(True)
+        note = f"filename tags {len(tags)}" if tags else "no filename tags"
+        self._finish_one(result, left_tags=note)
+
+
 class Main(QMainWindow):
     def __init__(self, bottle: Bottle, user: User):
         super().__init__()
@@ -3211,6 +3622,7 @@ class Main(QMainWindow):
         self.catalog_act = self.id_nav_act
 
         tools_menu = self.menuBar().addMenu("&Tools")
+        tools_menu.addAction("Import…", self._import)
         tools_menu.addAction("Import Folder…", self._import_folder)
 
         self.admin_menu = self.menuBar().addMenu("&Admin")
@@ -3513,6 +3925,13 @@ class Main(QMainWindow):
             new.close()
             return
         self._adopt_bottle(new)
+
+    def _import(self):
+        dlg = ImportDialog(self.bottle, user_id=self.user_id, parent=self)
+        if dlg.exec_() != QDialog.Accepted:
+            return
+        self.run_search()
+        self._keep_visible_image()
 
     def _import_folder(self):
         dlg = ImportFolderDialog(self.bottle, user_id=self.user_id, parent=self)

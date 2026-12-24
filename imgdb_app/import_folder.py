@@ -463,3 +463,48 @@ def import_folder(
         result.deleted_inputs = deleted.deleted
         result.delete_errors = deleted.errors
     return result
+
+
+def import_one_file(
+    bottle: Bottle,
+    path: Path,
+    *,
+    tags: Iterable[str] | str = (),
+    user_id: int = 2,
+    on_duplicate: str = "skip",
+) -> ImportResult:
+    """Copy one media file into the bottle and apply ``tags``.
+
+    ``on_duplicate`` matches folder import: ``skip`` leaves the existing
+    row alone; ``tag`` merges ``tags`` onto that image. The original
+    filename is stored unchanged.
+    """
+    if on_duplicate not in ("skip", "tag"):
+        raise ValueError("on_duplicate must be 'skip' or 'tag'")
+    path = Path(path).expanduser()
+    result = ImportResult()
+    names = _parse_extra_tags(tags)
+    try:
+        new_id = add_image(bottle, path, user_id=user_id)
+    except DuplicateHash as dup:
+        if on_duplicate == "tag":
+            try:
+                applied = add_tags_to_image(bottle, dup.image_id, names)
+            except Exception as exc:
+                result.errors.append((path, str(exc)))
+                return result
+            result.tagged_existing.append((path, dup.image_id, applied))
+        else:
+            result.skipped_dup.append((path, dup.image_id))
+        return result
+    except Exception as exc:
+        result.errors.append((path, str(exc)))
+        return result
+    try:
+        applied = add_tags_to_image(bottle, new_id, names)
+    except Exception as exc:
+        result.errors.append((path, f"added as {new_id} but tags failed: {exc}"))
+        result.added.append((path, new_id, []))
+        return result
+    result.added.append((path, new_id, applied))
+    return result

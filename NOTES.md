@@ -26,7 +26,9 @@ Python `imgdb` lives here.
 | Image View keyboard (←/→, Home/End, Ctrl+G go-to, Ctrl+F search) | Yes (viewer shortcuts; tests) |
 | Image View zoom in/out/fit (Ctrl++/−/0, Ctrl+wheel); scrollbars when oversized | Yes (viewer; tests) |
 | Video overlay (pause, seek, volume; starts paused; Space toggles) | Yes (viewer; tests) |
+| Import (single file default; folder; filename tags) | Yes (Tools → Import…; tests) |
 | Import folder (chosen folder stays the root; directory tokens, then subdirectory names; existing tags colored; preview) | Yes (Tools → Import Folder…; after Window; tests) |
+| Import tags from a board filename (toggle suggestions; redo parse; Uncheck all) | Yes (Import; tests) |
 | Import preview can leave individual files out | Yes (Import Folder; tests) |
 | Import delete input files after success (confirm; default off; No cancels the import, including subdirectory tags) | Yes (Import Folder; tests) |
 | Session last browse dir (import/save/add/replace/find-by-file; starts at `$HOME`) | Yes (tests) |
