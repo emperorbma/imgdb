@@ -30,7 +30,7 @@ Python `imgdb` lives here.
 | Import folder (chosen folder stays the root; directory tokens, then subdirectory names; existing tags colored; preview) | Yes (Folder mode on the Add File dialog; tests) |
 | Import tags from a board filename (toggle suggestions; redo parse; Uncheck all) | Yes (filename-tag mode on the Add File dialog; tests) |
 | Import preview can leave individual files out | Yes (Import Folder; tests) |
-| Import delete input files after success (confirm; default off; No cancels the import, including subdirectory tags) | Yes (Import Folder; tests) |
+| Import delete input files after success (confirm; default off; No cancels the import, including subdirectory tags) | Yes (folder and filename-tag modes; tests) |
 | Session last browse dir (import/save/add/replace/find-by-file; starts at `$HOME`) | Yes (tests) |
 | Open File (external viewer) | Yes (xdg-open / QDesktopServices) |
 | Add File (MD5, copy into `XX/<md5>`, dedup) | Yes (viewer + main open the import dialog; tests) |

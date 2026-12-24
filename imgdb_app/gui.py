@@ -3049,74 +3049,10 @@ class ImportFolderDialog(QDialog):
         self.accept()
 
     def _catalog_snapshot(self) -> dict:
-        """Image ids, tag ids, and links from before this import."""
-        conn = self.bottle.conn
-        return {
-            "images": {
-                int(row[0]) for row in conn.execute("SELECT image_id FROM images")
-            },
-            "tags": {int(row[0]) for row in conn.execute("SELECT tag_id FROM tags")},
-            "links": {
-                (int(row[0]), int(row[1]))
-                for row in conn.execute("SELECT image_id, tag_id FROM image_tags")
-            },
-        }
+        return _catalog_snapshot(self.bottle)
 
     def _undo_import(self, snap: dict) -> None:
-        """Drop rows this import added, including tags taken from subdirectory names.
-
-        Input files are not touched. Tag rows that already existed stay, even
-        if this import was their only new link.
-        """
-        conn = self.bottle.conn
-        new_ids = [
-            int(row[0])
-            for row in conn.execute("SELECT image_id FROM images")
-            if int(row[0]) not in snap["images"]
-        ]
-        for image_id in new_ids:
-            delete_image(self.bottle, image_id)
-        stale = [
-            (int(image_id), int(tag_id))
-            for image_id, tag_id in conn.execute(
-                "SELECT image_id, tag_id FROM image_tags"
-            )
-            if (int(image_id), int(tag_id)) not in snap["links"]
-        ]
-        touched: set[int] = set()
-        for image_id, tag_id in stale:
-            conn.execute(
-                "DELETE FROM image_tags WHERE image_id=? AND tag_id=?",
-                (image_id, tag_id),
-            )
-            touched.add(tag_id)
-        if touched:
-            placeholders = ",".join("?" * len(touched))
-            conn.execute(
-                f"""
-                UPDATE tags SET count = (
-                    SELECT COUNT(*) FROM image_tags WHERE tag_id = tags.tag_id
-                )
-                WHERE tag_id IN ({placeholders})
-                """,
-                list(touched),
-            )
-        for row in conn.execute("SELECT tag_id FROM tags"):
-            tag_id = int(row[0])
-            if tag_id in snap["tags"]:
-                continue
-            count = int(
-                conn.execute(
-                    "SELECT COUNT(*) FROM image_tags WHERE tag_id=?", (tag_id,)
-                ).fetchone()[0]
-            )
-            if count == 0:
-                conn.execute("DELETE FROM tags WHERE tag_id=?", (tag_id,))
-            else:
-                conn.execute(
-                    "UPDATE tags SET count=? WHERE tag_id=?", (count, tag_id)
-                )
-        conn.commit()
+        _undo_import(self.bottle, snap)
 
     def _maybe_delete_inputs(
         self, source: Path, result, snap: dict | None
@@ -3128,45 +3064,132 @@ class ImportFolderDialog(QDialog):
         """
         if not self.delete_inputs_box.isChecked():
             return ""
-        doomed = successful_input_paths(result)
-        if not doomed:
-            return "no input files deleted"
-        answer = QMessageBox.question(
-            self,
-            "imgdb",
-            (
-                f"Delete {len(doomed)} imported input file(s) under {source}?\n"
-                "Files that failed to import are kept. This cannot be undone."
-            ),
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
-        )
-        if answer != QMessageBox.Yes:
-            if snap is None:
-                raise RuntimeError("import snapshot missing; cannot cancel")
-            self._undo_import(snap)
-            return None
-        deleted = delete_imported_inputs(
-            source,
-            doomed,
-            protect_roots=[
-                self.bottle.base,
-                self.bottle.data_dir,
-                self.bottle.images_dir,
-                self.bottle.thumbs_dir,
-            ],
-        )
-        result.deleted_inputs = deleted.deleted
-        result.delete_errors = deleted.errors
-        note = f"deleted {len(deleted.deleted)} input file(s)"
-        if deleted.errors:
-            note += f", delete errors {len(deleted.errors)}"
-        return note
+        return _confirm_delete_inputs(self, self.bottle, source, result, snap)
 
 
 def _media_file_filter() -> str:
     exts = " ".join(f"*{ext}" for ext in sorted(IMPORT_EXTS))
     return f"Media ({exts});;All files (*)"
+
+
+def _catalog_snapshot(bottle: Bottle) -> dict:
+    """Image ids, tag ids, and links from before this import."""
+    conn = bottle.conn
+    return {
+        "images": {
+            int(row[0]) for row in conn.execute("SELECT image_id FROM images")
+        },
+        "tags": {int(row[0]) for row in conn.execute("SELECT tag_id FROM tags")},
+        "links": {
+            (int(row[0]), int(row[1]))
+            for row in conn.execute("SELECT image_id, tag_id FROM image_tags")
+        },
+    }
+
+
+def _undo_import(bottle: Bottle, snap: dict) -> None:
+    """Drop rows this import added, including tags taken from the import.
+
+    Input files are not touched. Tag rows that already existed stay, even
+    if this import was their only new link.
+    """
+    conn = bottle.conn
+    new_ids = [
+        int(row[0])
+        for row in conn.execute("SELECT image_id FROM images")
+        if int(row[0]) not in snap["images"]
+    ]
+    for image_id in new_ids:
+        delete_image(bottle, image_id)
+    stale = [
+        (int(image_id), int(tag_id))
+        for image_id, tag_id in conn.execute(
+            "SELECT image_id, tag_id FROM image_tags"
+        )
+        if (int(image_id), int(tag_id)) not in snap["links"]
+    ]
+    touched: set[int] = set()
+    for image_id, tag_id in stale:
+        conn.execute(
+            "DELETE FROM image_tags WHERE image_id=? AND tag_id=?",
+            (image_id, tag_id),
+        )
+        touched.add(tag_id)
+    if touched:
+        placeholders = ",".join("?" * len(touched))
+        conn.execute(
+            f"""
+            UPDATE tags SET count = (
+                SELECT COUNT(*) FROM image_tags WHERE tag_id = tags.tag_id
+            )
+            WHERE tag_id IN ({placeholders})
+            """,
+            list(touched),
+        )
+    for row in conn.execute("SELECT tag_id FROM tags"):
+        tag_id = int(row[0])
+        if tag_id in snap["tags"]:
+            continue
+        count = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM image_tags WHERE tag_id=?", (tag_id,)
+            ).fetchone()[0]
+        )
+        if count == 0:
+            conn.execute("DELETE FROM tags WHERE tag_id=?", (tag_id,))
+        else:
+            conn.execute(
+                "UPDATE tags SET count=? WHERE tag_id=?", (count, tag_id)
+            )
+    conn.commit()
+
+
+def _confirm_delete_inputs(
+    parent,
+    bottle: Bottle,
+    source: Path,
+    result,
+    snap: dict | None,
+) -> str | None:
+    """Confirm, then delete inputs that imported.
+
+    Empty string when there is nothing to delete. ``None`` when No cancelled
+    the import (new files and tags removed, input files kept).
+    """
+    doomed = successful_input_paths(result)
+    if not doomed:
+        return "no input files deleted"
+    answer = QMessageBox.question(
+        parent,
+        "imgdb",
+        (
+            f"Delete {len(doomed)} imported input file(s) under {source}?\n"
+            "Files that failed to import are kept. This cannot be undone."
+        ),
+        QMessageBox.Yes | QMessageBox.No,
+        QMessageBox.No,
+    )
+    if answer != QMessageBox.Yes:
+        if snap is None:
+            raise RuntimeError("import snapshot missing; cannot cancel")
+        _undo_import(bottle, snap)
+        return None
+    deleted = delete_imported_inputs(
+        source,
+        doomed,
+        protect_roots=[
+            bottle.base,
+            bottle.data_dir,
+            bottle.images_dir,
+            bottle.thumbs_dir,
+        ],
+    )
+    result.deleted_inputs = deleted.deleted
+    result.delete_errors = deleted.errors
+    note = f"deleted {len(deleted.deleted)} input file(s)"
+    if deleted.errors:
+        note += f", delete errors {len(deleted.errors)}"
+    return note
 
 
 class ImportDialog(QDialog):
@@ -3334,6 +3357,16 @@ class ImportDialog(QDialog):
             "If hash already exists, still apply checked filename tags to that image"
         )
         layout.addWidget(self.filename_dup_box)
+        self.filename_delete_inputs_box = QCheckBox(
+            "Delete imported input files after a successful import"
+        )
+        self.filename_delete_inputs_box.setChecked(False)
+        self.filename_delete_inputs_box.setToolTip(
+            "Off by default. After a successful import, asks before "
+            "removing that source file. No cancels the import "
+            "(no new files, no tags, input stays). A skipped duplicate stays."
+        )
+        layout.addWidget(self.filename_delete_inputs_box)
         return page
 
     def _mode_changed(self, *_args) -> None:
@@ -3569,6 +3602,11 @@ class ImportDialog(QDialog):
         self._buttons.setEnabled(False)
         self.status.setText("Importing…")
         QApplication.processEvents()
+        snap = (
+            _catalog_snapshot(self.bottle)
+            if self.filename_delete_inputs_box.isChecked()
+            else None
+        )
         try:
             result = import_one_file(
                 self.bottle,
@@ -3582,7 +3620,22 @@ class ImportDialog(QDialog):
             QMessageBox.warning(self, "imgdb", str(exc))
             return
         self._buttons.setEnabled(True)
+        if result.errors and not result.added and not result.tagged_existing:
+            self.result = None
+            QMessageBox.warning(self, "imgdb", result.errors[0][1])
+            return
+        delete_note = ""
+        if self.filename_delete_inputs_box.isChecked():
+            delete_note = _confirm_delete_inputs(
+                self, self.bottle, path.parent, result, snap
+            )
+            if delete_note is None:
+                self.result = None
+                self.status.setText("Import cancelled.")
+                return
         note = f"filename tags {len(tags)}" if tags else "no filename tags"
+        if delete_note:
+            note = f"{note}; {delete_note}"
         self._finish_one(result, left_tags=note)
 
 

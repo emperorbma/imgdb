@@ -1606,6 +1606,107 @@ def test_unchecked_filename_tag_stays_off_after_path_focus_and_import(
     _pump(qapp)
 
 
+def test_filename_tag_import_delete_after_success_asks_first(
+    qapp, dummy_bottle, tmp_path, monkeypatch
+):
+    """Filename-tag import can delete the source; default off; No cancels."""
+    from PyQt5.QtWidgets import QMessageBox
+
+    from imgdb_app.gui import ImportDialog
+
+    infos: list[str] = []
+    questions: list[tuple[str, object]] = []
+    answers = [QMessageBox.No, QMessageBox.Yes]
+
+    def _info(*args, **kwargs):
+        text = args[2] if len(args) > 2 else kwargs.get("text", "")
+        infos.append(str(text))
+        return QMessageBox.Ok
+
+    def _question(*args, **kwargs):
+        text = args[2] if len(args) > 2 else kwargs.get("text", "")
+        default = args[4] if len(args) > 4 else kwargs.get("defaultButton")
+        questions.append((str(text), default))
+        return answers.pop(0)
+
+    monkeypatch.setattr(QMessageBox, "information", _info)
+    monkeypatch.setattr(QMessageBox, "question", _question)
+
+    keep = tmp_path / "yande.re 11 solo heels.png"
+    Image.new("RGB", (8, 8), (81, 82, 83)).save(keep)
+    dlg = ImportDialog(dummy_bottle, user_id=1)
+    dlg.mode_filename.setChecked(True)
+    dlg.filename_edit.setText(str(keep))
+    dlg._reload_filename_tags()
+    _pump(qapp)
+    assert dlg.filename_delete_inputs_box.isChecked() is False
+    dlg._import()
+    _pump(qapp)
+    assert keep.is_file()
+    assert questions == []
+    assert dlg.result is not None
+    dlg.close()
+    _pump(qapp)
+
+    cancel = tmp_path / "yande.re 12 fox_girl tail.png"
+    Image.new("RGB", (8, 8), (84, 85, 86)).save(cancel)
+    names_before = {
+        row[0]
+        for row in dummy_bottle.conn.execute("SELECT filename FROM images")
+    }
+    tags_before = {
+        row[0] for row in dummy_bottle.conn.execute("SELECT tag_name FROM tags")
+    }
+    dlg_no = ImportDialog(dummy_bottle, user_id=1)
+    dlg_no.mode_filename.setChecked(True)
+    dlg_no.filename_edit.setText(str(cancel))
+    dlg_no._reload_filename_tags()
+    dlg_no.filename_delete_inputs_box.setChecked(True)
+    dlg_no._import()
+    _pump(qapp)
+    assert questions and questions[-1][1] == QMessageBox.No
+    assert "Delete 1 imported input file" in questions[-1][0]
+    assert cancel.is_file()
+    assert dlg_no.result is None
+    assert dlg_no.status.text() == "Import cancelled."
+    assert {
+        row[0]
+        for row in dummy_bottle.conn.execute("SELECT filename FROM images")
+    } == names_before
+    tags_after_no = {
+        row[0] for row in dummy_bottle.conn.execute("SELECT tag_name FROM tags")
+    }
+    assert tags_after_no == tags_before
+    assert "fox_girl" not in tags_after_no
+    dlg_no.close()
+    _pump(qapp)
+
+    drop = tmp_path / "yande.re 13 blue_eyes smile.png"
+    Image.new("RGB", (8, 8), (87, 88, 89)).save(drop)
+    dlg_yes = ImportDialog(dummy_bottle, user_id=1)
+    dlg_yes.mode_filename.setChecked(True)
+    dlg_yes.filename_edit.setText(str(drop))
+    dlg_yes._reload_filename_tags()
+    by = {box.text(): box for box in dlg_yes._filename_boxes}
+    by["smile"].setChecked(False)
+    dlg_yes.filename_delete_inputs_box.setChecked(True)
+    dlg_yes._import()
+    _pump(qapp)
+    assert questions[-1][1] == QMessageBox.No
+    assert not drop.exists()
+    assert dlg_yes.result is not None
+    iid = dlg_yes.result.added[0][1]
+    names = [t[3] for t in tags_for_image(dummy_bottle, iid)]
+    assert names == ["blue_eyes"]
+    assert "smile" not in names
+    rec = get_image(dummy_bottle, iid)
+    assert rec is not None
+    assert dummy_bottle.file_for(rec["hash"]).is_file()
+    assert "deleted 1 input file" in infos[-1]
+    dlg_yes.close()
+    _pump(qapp)
+
+
 def test_import_filename_plain_name_starts_off_and_still_imports(
     qapp, dummy_bottle, tmp_path, monkeypatch
 ):
