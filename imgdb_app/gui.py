@@ -90,7 +90,6 @@ from .bottle import (
 )
 from .files import (
     DuplicateHash,
-    add_image,
     export_image,
     export_suggested_name,
     export_suggested_path,
@@ -1392,34 +1391,17 @@ class Viewer(QWidget):
         self._fill_tags()
 
     def _add_file(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Add File", str(session_browse_dir())
-        )
-        if not path:
+        dlg = ImportDialog(self.bottle, user_id=self.user_id, parent=self)
+        if dlg.exec_() != QDialog.Accepted:
             return
-        remember_session_dir(path)
-        try:
-            new_id = add_image(self.bottle, Path(path), user_id=self.user_id)
-        except DuplicateHash as dup:
-            if (
-                QMessageBox.question(
-                    self,
-                    "imgdb",
-                    f"Hash already exists as image #{dup.image_id}. Open it?",
-                )
-                == QMessageBox.Yes
-            ):
-                rec = get_image(self.bottle, dup.image_id)
-                if rec:
-                    self._show_rec(rec)
-            return
-        except Exception as exc:
-            QMessageBox.warning(self, "imgdb", str(exc))
-            return
-        rec = get_image(self.bottle, new_id)
+        result = dlg.result
+        rec = None
+        if result is not None and result.added:
+            rec = get_image(self.bottle, result.added[-1][1])
+        elif result is not None and result.skipped_dup:
+            rec = get_image(self.bottle, result.skipped_dup[0][1])
         if rec:
             self._show_rec(rec)
-        QMessageBox.information(self, "imgdb", f"Added image #{new_id}")
         if self.on_changed:
             self.on_changed()
 
@@ -3200,6 +3182,7 @@ class ImportDialog(QDialog):
         self.user_id = user_id
         self.result = None
         self._filename_boxes: list[QCheckBox] = []
+        self._filename_loaded_path: Path | None = None
         self.setWindowTitle("Import")
         self.resize(760, 820)
         layout = QVBoxLayout(self)
@@ -3319,7 +3302,7 @@ class ImportDialog(QDialog):
         self.redo_btn.setToolTip(
             "Parse tags from this file's name again and reset the toggles"
         )
-        self.redo_btn.clicked.connect(self._reload_filename_tags)
+        self.redo_btn.clicked.connect(self._redo_filename_tags)
         self.check_all_btn = QPushButton("Check all")
         self.check_all_btn.clicked.connect(lambda: self._set_filename_checks(True))
         self.uncheck_all_btn = QPushButton("Uncheck all")
@@ -3438,9 +3421,26 @@ class ImportDialog(QDialog):
         _tip(box.isChecked())
         box.toggled.connect(_tip)
 
-    def _reload_filename_tags(self) -> None:
-        self._clear_filename_boxes()
+    def _redo_filename_tags(self) -> None:
+        self._reload_filename_tags(reset=True)
+
+    def _filename_path_key(self, path: Path | None) -> Path | None:
+        if path is None:
+            return None
+        try:
+            return path.resolve()
+        except OSError:
+            return path
+
+    def _reload_filename_tags(self, reset: bool = False) -> None:
         path = self._file_path(self.filename_edit)
+        key = self._filename_path_key(path)
+        # Leaving the path field fires editingFinished. Reloading the same
+        # file would recreate the boxes and turn unchecked suggestions back on.
+        if not reset and key is not None and key == self._filename_loaded_path:
+            return
+        self._clear_filename_boxes()
+        self._filename_loaded_path = key
         if path is None:
             self.filename_col.addStretch(1)
             self.filename_note.setText(
@@ -3475,6 +3475,7 @@ class ImportDialog(QDialog):
                 self._paint_filename_tag(
                     box, colors.get(name.strip().lower()), background
                 )
+                box.toggled.connect(self._refresh_filename_status)
                 self.filename_col.addWidget(box)
                 self._filename_boxes.append(box)
         else:
@@ -3482,6 +3483,9 @@ class ImportDialog(QDialog):
             empty.setStyleSheet("color: gray;")
             self.filename_col.addWidget(empty)
         self.filename_col.addStretch(1)
+        self._refresh_filename_status()
+
+    def _refresh_filename_status(self, *_args) -> None:
         on = sum(1 for box in self._filename_boxes if box.isChecked())
         self.status.setText(
             f"{on} of {len(self._filename_boxes)} filename tag suggestion(s) on."
@@ -3490,10 +3494,7 @@ class ImportDialog(QDialog):
     def _set_filename_checks(self, checked: bool) -> None:
         for box in self._filename_boxes:
             box.setChecked(checked)
-        on = sum(1 for box in self._filename_boxes if box.isChecked())
-        self.status.setText(
-            f"{on} of {len(self._filename_boxes)} filename tag suggestion(s) on."
-        )
+        self._refresh_filename_status()
 
     def filename_checks(self) -> list[tuple[str, bool]]:
         return [(box.text(), box.isChecked()) for box in self._filename_boxes]
@@ -3620,10 +3621,6 @@ class Main(QMainWindow):
         self.id_nav_act.toggled.connect(self._toggle_id_nav)
         # Back-compat name for tests / older references.
         self.catalog_act = self.id_nav_act
-
-        tools_menu = self.menuBar().addMenu("&Tools")
-        tools_menu.addAction("Import…", self._import)
-        tools_menu.addAction("Import Folder…", self._import_folder)
 
         self.admin_menu = self.menuBar().addMenu("&Admin")
         editors = self.admin_menu.addMenu("Editors")
@@ -3931,13 +3928,17 @@ class Main(QMainWindow):
         if dlg.exec_() != QDialog.Accepted:
             return
         self.run_search()
-        self._keep_visible_image()
-
-    def _import_folder(self):
-        dlg = ImportFolderDialog(self.bottle, user_id=self.user_id, parent=self)
-        if dlg.exec_() != QDialog.Accepted:
-            return
-        self.run_search()
+        result = dlg.result
+        if result is not None and len(result.added) == 1:
+            rec = get_image(self.bottle, result.added[0][1])
+            if rec:
+                self._open_image(rec)
+                return
+        if result is not None and result.skipped_dup and not result.added:
+            rec = get_image(self.bottle, result.skipped_dup[0][1])
+            if rec:
+                self._open_image(rec)
+                return
         self._keep_visible_image()
 
     def _adopt_bottle(self, new: Bottle) -> None:
@@ -4111,29 +4112,7 @@ class Main(QMainWindow):
         self._set_page(p)
 
     def add_file(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Add File", str(session_browse_dir())
-        )
-        if not path:
-            return
-        remember_session_dir(path)
-        try:
-            new_id = add_image(self.bottle, Path(path), user_id=self.user_id)
-        except DuplicateHash as dup:
-            QMessageBox.information(
-                self, "imgdb", f"Already in bottle as image #{dup.image_id}"
-            )
-            rec = get_image(self.bottle, dup.image_id)
-            if rec:
-                self._open_image(rec)
-            return
-        except Exception as exc:
-            QMessageBox.warning(self, "imgdb", str(exc))
-            return
-        self.run_search()
-        rec = get_image(self.bottle, new_id)
-        if rec:
-            self._open_image(rec)
+        self._import()
 
     def open_item(self, item: QListWidgetItem):
         rec = item.data(Qt.UserRole)
