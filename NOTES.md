@@ -26,14 +26,14 @@ Python `imgdb` lives here.
 | Image View keyboard (←/→, Home/End, Ctrl+G go-to, Ctrl+F search) | Yes (viewer shortcuts; tests) |
 | Image View zoom in/out/fit (Ctrl++/−/0, Ctrl+wheel); scrollbars when oversized | Yes (viewer; tests) |
 | Video overlay (pause, seek, volume; starts paused; Space toggles) | Yes (viewer; tests) |
-| Import (single file default; folder; filename tags) | Yes (Tools → Import…; tests) |
-| Import folder (chosen folder stays the root; directory tokens, then subdirectory names; existing tags colored; preview) | Yes (Tools → Import Folder…; after Window; tests) |
-| Import tags from a board filename (toggle suggestions; redo parse; Uncheck all) | Yes (Import; tests) |
+| Import (single file default; folder; filename tags) | Yes (Add File opens the dialog; tests) |
+| Import folder (chosen folder stays the root; directory tokens, then subdirectory names; existing tags colored; preview) | Yes (Folder mode on the Add File dialog; tests) |
+| Import tags from a board filename (toggle suggestions; redo parse; Uncheck all) | Yes (filename-tag mode on the Add File dialog; tests) |
 | Import preview can leave individual files out | Yes (Import Folder; tests) |
 | Import delete input files after success (confirm; default off; No cancels the import, including subdirectory tags) | Yes (Import Folder; tests) |
 | Session last browse dir (import/save/add/replace/find-by-file; starts at `$HOME`) | Yes (tests) |
 | Open File (external viewer) | Yes (xdg-open / QDesktopServices) |
-| Add File (MD5, copy into `XX/<md5>`, dedup) | Yes (viewer + main; tests) |
+| Add File (MD5, copy into `XX/<md5>`, dedup) | Yes (viewer + main open the import dialog; tests) |
 | Replace File | Yes (viewer; tests) |
 | Save File (export copy out) | Yes (viewer; session dir or `$HOME` + stem.ext; tests) |
 | Transfer to another bottle (copy/move; tag check; optional create tags) | Yes (viewer; create also matches/creates categories; session last dest + checkboxes; tests) |
@@ -45,7 +45,7 @@ Python `imgdb` lives here.
 | Stale imgdb.ini data=/images= after moving bottles | Falls back to `{base}/data`; rewrites on open / add-from-path / File → Bottles → Repair Bottle Paths… |
 | User login / Change User / Admin only if `is_admin='Y'` | Yes (plaintext password, same as Lazarus) |
 | User Settings / ratings visibility filter | Yes (File → User Settings… edit window; blank means all; Admin seeded blank) |
-| Menus: File (+ Bottles), Window, Tools, Admin Editors/Tools | Yes |
+| Menus: File (+ Bottles), Window, Admin Editors/Tools | Yes |
 | Admin: Backup sqlite | Yes (Admin → Tools → Backup Database; `{base}/backup/imgdb.sqlite`) |
 | Admin: Edit Aliases | Yes (Admin → Editors → Aliases…) |
 | Admin: Edit Tags (name, category, aliases; rename/merge; delete) | Yes (Admin → Editors → Tags…; confirm drops tag row, aliases, image links; category (none)=0; tests) |

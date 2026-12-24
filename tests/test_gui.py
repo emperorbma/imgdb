@@ -1418,8 +1418,48 @@ def test_import_dialog_defaults_to_single_file_and_offers_three_modes(
         if top.menu() is not None
         for act in top.menu().actions()
     ]
-    assert "Import…" in menu_texts
-    assert "Import Folder…" in menu_texts
+    assert "Import…" not in menu_texts
+    assert "Import Folder…" not in menu_texts
+    assert "Tools" not in [
+        act.text().replace("&", "") for act in win.menuBar().actions()
+    ]
+    win.close()
+    _pump(qapp)
+
+
+def test_add_opens_import_dialog_defaulting_to_single_file(
+    qapp, dummy_bottle, monkeypatch
+):
+    from PyQt5.QtWidgets import QDialog, QPushButton
+
+    from imgdb_app.gui import ImportDialog
+
+    opened: list[str] = []
+
+    def _exec(self):
+        opened.append(self.current_mode())
+        assert self.windowTitle() == "Import"
+        assert self.mode_file.isChecked()
+        assert self.mode_folder.isEnabled()
+        assert self.mode_filename.isEnabled()
+        return QDialog.Rejected
+
+    monkeypatch.setattr(ImportDialog, "exec_", _exec)
+
+    win = Main(dummy_bottle, _admin())
+    win.show()
+    _pump(qapp)
+    add = next(
+        b for b in win.search_page.findChildren(QPushButton) if b.text() == "Add File"
+    )
+    add.click()
+    _pump(qapp)
+    viewer_add = next(
+        b for b in win.viewer.findChildren(QPushButton) if b.text() == "Add File"
+    )
+    viewer_add.click()
+    _pump(qapp)
+    assert opened == [ImportDialog.MODE_FILE, ImportDialog.MODE_FILE]
     win.close()
     _pump(qapp)
 
@@ -1517,6 +1557,51 @@ def test_import_filename_tags_toggle_redo_and_uncheck_all(
     rec = get_image(dummy_bottle, iid)
     assert rec is not None
     assert rec["filename"] == path.name
+    dlg.close()
+    _pump(qapp)
+
+
+def test_unchecked_filename_tag_stays_off_after_path_focus_and_import(
+    qapp, dummy_bottle, tmp_path, monkeypatch
+):
+    """Uncheck must survive leaving the path field; Import applies only checked tags."""
+    from PyQt5.QtCore import QPoint, Qt
+    from PyQt5.QtTest import QTest
+    from PyQt5.QtWidgets import QMessageBox
+
+    from imgdb_app.gui import ImportDialog
+
+    monkeypatch.setattr(
+        QMessageBox, "information", lambda *args, **kwargs: QMessageBox.Ok
+    )
+    path = tmp_path / "yande.re 77 solo heels long_hair.png"
+    Image.new("RGB", (8, 8), (71, 72, 73)).save(path)
+    dlg = ImportDialog(dummy_bottle, user_id=1)
+    dlg.show()
+    dlg.mode_filename.setChecked(True)
+    dlg.filename_edit.setText(str(path))
+    dlg._reload_filename_tags()
+    _pump(qapp)
+    dlg.filename_edit.setFocus()
+    _pump(qapp)
+    heels = next(box for box in dlg._filename_boxes if box.text() == "heels")
+    QTest.mouseClick(heels, Qt.LeftButton, pos=QPoint(8, 8))
+    _pump(qapp)
+    dlg.filename_edit.editingFinished.emit()
+    _pump(qapp)
+    assert dlg.filename_checks() == [
+        ("solo", True),
+        ("heels", False),
+        ("long_hair", True),
+    ]
+    assert dlg.status.text().startswith("2 of 3")
+    dlg._buttons.button(dlg._buttons.Ok).click()
+    _pump(qapp)
+    assert dlg.result is not None
+    iid = dlg.result.added[0][1]
+    names = [t[3] for t in tags_for_image(dummy_bottle, iid)]
+    assert names == ["long_hair", "solo"]
+    assert "heels" not in names
     dlg.close()
     _pump(qapp)
 
