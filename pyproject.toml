@@ -5,7 +5,7 @@ description = "Local tagged-image bottles (Python)"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "pillow>=11",
+    "pillow>=13",
     "pyqt5>=5.15",
 ]
 
