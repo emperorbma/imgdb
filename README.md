@@ -2,6 +2,8 @@
 
 Local tagged-image bottles. Sign on, pick a library, search/view.
 
+This project is MIT licensed.
+
 Git:
 
 - working tree: `~/imgdb/source` (`master`)
