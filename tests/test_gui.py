@@ -37,6 +37,15 @@ def _user() -> User:
     return User(user_id=2, name="Anonymous", is_admin=False, show_ratings="")
 
 
+@pytest.fixture(autouse=True)
+def _reset_session_prefs():
+    from imgdb_app.session_dirs import reset_session_dir
+
+    reset_session_dir()
+    yield
+    reset_session_dir()
+
+
 def _pump(qapp, n: int = 20) -> None:
     for _ in range(n):
         qapp.processEvents()
@@ -1639,7 +1648,8 @@ def test_filename_tag_import_delete_after_success_asks_first(
     dlg.filename_edit.setText(str(keep))
     dlg._reload_filename_tags()
     _pump(qapp)
-    assert dlg.filename_delete_inputs_box.isChecked() is False
+    assert dlg.delete_inputs_box.isChecked() is False
+    assert dlg.dup_box.isChecked() is False
     dlg._import()
     _pump(qapp)
     assert keep.is_file()
@@ -1661,7 +1671,7 @@ def test_filename_tag_import_delete_after_success_asks_first(
     dlg_no.mode_filename.setChecked(True)
     dlg_no.filename_edit.setText(str(cancel))
     dlg_no._reload_filename_tags()
-    dlg_no.filename_delete_inputs_box.setChecked(True)
+    dlg_no.delete_inputs_box.setChecked(True)
     dlg_no._import()
     _pump(qapp)
     assert questions and questions[-1][1] == QMessageBox.No
@@ -1689,7 +1699,7 @@ def test_filename_tag_import_delete_after_success_asks_first(
     dlg_yes._reload_filename_tags()
     by = {box.text(): box for box in dlg_yes._filename_boxes}
     by["smile"].setChecked(False)
-    dlg_yes.filename_delete_inputs_box.setChecked(True)
+    dlg_yes.delete_inputs_box.setChecked(True)
     dlg_yes._import()
     _pump(qapp)
     assert questions[-1][1] == QMessageBox.No
@@ -1788,4 +1798,249 @@ def test_import_dialog_folder_mode_keeps_directory_tokens(
     iid = dlg.result.added[0][1]
     assert "first_sub" in [t[3] for t in tags_for_image(dummy_bottle, iid)]
     dlg.close()
+    _pump(qapp)
+
+
+def test_import_dialog_keeps_shared_options_when_switching_modes(
+    qapp, dummy_bottle
+):
+    from imgdb_app.gui import ImportDialog
+
+    dlg = ImportDialog(dummy_bottle, user_id=1)
+    dlg.show()
+    _pump(qapp)
+    assert dlg.current_mode() == ImportDialog.MODE_FILE
+    assert dlg.dup_box.isChecked() is False
+    assert dlg.delete_inputs_box.isChecked() is False
+    dlg.extra_tags_edit.setText("sharedtag")
+    dlg.dup_box.setChecked(True)
+    dlg.delete_inputs_box.setChecked(True)
+    dlg.mode_folder.setChecked(True)
+    _pump(qapp)
+    assert dlg.current_mode() == ImportDialog.MODE_FOLDER
+    assert dlg.extra_tags_edit.text() == "sharedtag"
+    assert dlg.dup_box.isChecked() is True
+    assert dlg.delete_inputs_box.isChecked() is True
+    assert dlg.folder_dlg.extra_tags_edit.text() == "sharedtag"
+    assert dlg.folder_dlg.dup_box.isChecked() is True
+    assert dlg.folder_dlg.delete_inputs_box.isChecked() is True
+    dlg.mode_filename.setChecked(True)
+    _pump(qapp)
+    assert dlg.current_mode() == ImportDialog.MODE_FILENAME
+    assert dlg.extra_tags_edit.text() == "sharedtag"
+    assert dlg.dup_box.isChecked() is True
+    assert dlg.delete_inputs_box.isChecked() is True
+    dlg.mode_file.setChecked(True)
+    _pump(qapp)
+    assert dlg.extra_tags_edit.text() == "sharedtag"
+    assert dlg.dup_box.isChecked() is True
+    assert dlg.delete_inputs_box.isChecked() is True
+    dlg.close()
+    _pump(qapp)
+
+
+def test_import_dialog_restores_last_mode_and_shared_options(
+    qapp, dummy_bottle, monkeypatch
+):
+    from PyQt5.QtWidgets import QDialog, QPushButton
+
+    from imgdb_app.gui import ImportDialog
+    from imgdb_app.session_dirs import session_import_prefs
+
+    first = ImportDialog(dummy_bottle, user_id=1)
+    first.show()
+    first.mode_filename.setChecked(True)
+    first.dup_box.setChecked(True)
+    first.delete_inputs_box.setChecked(True)
+    first.close()
+    _pump(qapp)
+    assert session_import_prefs() == ("filename", True, True)
+
+    second = ImportDialog(dummy_bottle, user_id=1)
+    second.show()
+    _pump(qapp)
+    assert second.current_mode() == ImportDialog.MODE_FILENAME
+    assert second.dup_box.isChecked() is True
+    assert second.delete_inputs_box.isChecked() is True
+    second.close()
+    _pump(qapp)
+
+    opened: list[str] = []
+
+    def _exec(self):
+        opened.append(self.current_mode())
+        assert self.dup_box.isChecked() is True
+        assert self.delete_inputs_box.isChecked() is True
+        return QDialog.Rejected
+
+    monkeypatch.setattr(ImportDialog, "exec_", _exec)
+    win = Main(dummy_bottle, _admin())
+    win.show()
+    _pump(qapp)
+    add = next(
+        b for b in win.search_page.findChildren(QPushButton) if b.text() == "Add File"
+    )
+    add.click()
+    _pump(qapp)
+    assert opened == [ImportDialog.MODE_FILENAME]
+    win.close()
+    _pump(qapp)
+
+
+def test_single_file_import_applies_tags_duplicate_and_delete(
+    qapp, dummy_bottle, tmp_path, monkeypatch
+):
+    import shutil
+
+    from PyQt5.QtWidgets import QMessageBox
+
+    from imgdb_app.gui import ImportDialog
+
+    infos: list[str] = []
+    questions: list[tuple[str, object]] = []
+    answers = [QMessageBox.No, QMessageBox.Yes]
+
+    def _info(*args, **kwargs):
+        text = args[2] if len(args) > 2 else kwargs.get("text", "")
+        infos.append(str(text))
+        return QMessageBox.Ok
+
+    def _question(*args, **kwargs):
+        text = args[2] if len(args) > 2 else kwargs.get("text", "")
+        default = args[4] if len(args) > 4 else kwargs.get("defaultButton")
+        questions.append((str(text), default))
+        return answers.pop(0)
+
+    monkeypatch.setattr(QMessageBox, "information", _info)
+    monkeypatch.setattr(QMessageBox, "question", _question)
+
+    tagged = tmp_path / "plain_shot.png"
+    Image.new("RGB", (8, 8), (91, 92, 93)).save(tagged)
+    dlg = ImportDialog(dummy_bottle, user_id=1)
+    dlg.file_edit.setText(str(tagged))
+    dlg.extra_tags_edit.setText("solo heels")
+    dlg._import()
+    _pump(qapp)
+    assert dlg.result is not None
+    iid = dlg.result.added[0][1]
+    assert [t[3] for t in tags_for_image(dummy_bottle, iid)] == ["heels", "solo"]
+    rec = get_image(dummy_bottle, iid)
+    assert rec is not None
+    assert rec["filename"] == "plain_shot.png"
+    dlg.close()
+    _pump(qapp)
+
+    row = dummy_bottle.conn.execute(
+        "SELECT image_id, hash FROM images WHERE filename='plain_shot.png'"
+    ).fetchone()
+    image_id, digest = int(row[0]), row[1]
+    dup_path = tmp_path / "copy_of_plain.png"
+    shutil.copy(dummy_bottle.file_for(digest), dup_path)
+    skip = ImportDialog(dummy_bottle, user_id=1)
+    skip.file_edit.setText(str(dup_path))
+    skip.extra_tags_edit.setText("long_hair")
+    skip._import()
+    _pump(qapp)
+    assert skip.result is not None
+    assert skip.result.skipped_dup
+    assert "long_hair" not in [t[3] for t in tags_for_image(dummy_bottle, image_id)]
+    skip.close()
+    _pump(qapp)
+
+    tagged_dup = ImportDialog(dummy_bottle, user_id=1)
+    tagged_dup.file_edit.setText(str(dup_path))
+    tagged_dup.extra_tags_edit.setText("long_hair")
+    tagged_dup.dup_box.setChecked(True)
+    tagged_dup._import()
+    _pump(qapp)
+    assert tagged_dup.result is not None
+    assert tagged_dup.result.tagged_existing_count == 1
+    assert "long_hair" in [t[3] for t in tags_for_image(dummy_bottle, image_id)]
+    tagged_dup.close()
+    _pump(qapp)
+
+    keep = tmp_path / "keep_source.png"
+    Image.new("RGB", (8, 8), (94, 95, 96)).save(keep)
+    names_before = {
+        row[0]
+        for row in dummy_bottle.conn.execute("SELECT filename FROM images")
+    }
+    dlg_no = ImportDialog(dummy_bottle, user_id=1)
+    dlg_no.file_edit.setText(str(keep))
+    dlg_no.extra_tags_edit.setText("batchtag")
+    dlg_no.delete_inputs_box.setChecked(True)
+    dlg_no._import()
+    _pump(qapp)
+    assert questions and questions[-1][1] == QMessageBox.No
+    assert keep.is_file()
+    assert dlg_no.result is None
+    assert dlg_no.status.text() == "Import cancelled."
+    assert {
+        row[0]
+        for row in dummy_bottle.conn.execute("SELECT filename FROM images")
+    } == names_before
+    dlg_no.close()
+    _pump(qapp)
+
+    drop = tmp_path / "drop_source.png"
+    Image.new("RGB", (8, 8), (97, 98, 99)).save(drop)
+    dlg_yes = ImportDialog(dummy_bottle, user_id=1)
+    dlg_yes.file_edit.setText(str(drop))
+    dlg_yes.extra_tags_edit.setText("smile")
+    dlg_yes.delete_inputs_box.setChecked(True)
+    dlg_yes._import()
+    _pump(qapp)
+    assert not drop.exists()
+    assert dlg_yes.result is not None
+    drop_id = dlg_yes.result.added[0][1]
+    assert [t[3] for t in tags_for_image(dummy_bottle, drop_id)] == ["smile"]
+    assert "deleted 1 input file" in infos[-1]
+    dlg_yes.close()
+    _pump(qapp)
+
+
+def test_filename_and_folder_modes_use_shared_extra_tags(
+    qapp, dummy_bottle, tmp_path, monkeypatch
+):
+    from PyQt5.QtWidgets import QMessageBox
+
+    from imgdb_app.gui import ImportDialog
+
+    monkeypatch.setattr(
+        QMessageBox, "information", lambda *args, **kwargs: QMessageBox.Ok
+    )
+    named = tmp_path / "yande.re 21 solo heels.png"
+    Image.new("RGB", (8, 8), (101, 102, 103)).save(named)
+    dlg = ImportDialog(dummy_bottle, user_id=1)
+    dlg.mode_filename.setChecked(True)
+    dlg.filename_edit.setText(str(named))
+    dlg._reload_filename_tags()
+    by = {box.text(): box for box in dlg._filename_boxes}
+    by["heels"].setChecked(False)
+    dlg.extra_tags_edit.setText("batchtag")
+    dlg._import()
+    _pump(qapp)
+    assert dlg.result is not None
+    names = [t[3] for t in tags_for_image(dummy_bottle, dlg.result.added[0][1])]
+    assert names == ["batchtag", "solo"]
+    dlg.close()
+    _pump(qapp)
+
+    parent = tmp_path / "incoming"
+    keep = parent / "first_sub" / "keep.png"
+    keep.parent.mkdir(parents=True)
+    Image.new("RGB", (8, 8), (104, 105, 106)).save(keep)
+    folder = ImportDialog(dummy_bottle, user_id=1)
+    folder.mode_folder.setChecked(True)
+    folder.folder_dlg.path_edit.setText(str(parent))
+    folder.folder_dlg._reload_segments()
+    folder.extra_tags_edit.setText("foldertag")
+    folder._import()
+    _pump(qapp)
+    assert folder.result is not None
+    folder_id = folder.result.added[0][1]
+    folder_tags = [t[3] for t in tags_for_image(dummy_bottle, folder_id)]
+    assert "foldertag" in folder_tags
+    assert "first_sub" in folder_tags
+    folder.close()
     _pump(qapp)

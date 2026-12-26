@@ -21,17 +21,19 @@ Python `imgdb` lives here.
 | Image View info (original filename, size, hash, stored path) | Yes (matches Search label name; blob path secondary) |
 | Left/right page search; First/Last/Goto page; per-page size | Yes (←/→; 10/20/50/100) |
 | Tag tree context menu (search/copy/remove; admin rename/category) | Yes (viewer; tests) |
-| Import forced extra tags for whole batch | Yes (Import Folder; tests) |
+| Import forced extra tags for whole batch | Yes (every Add File mode; tests) |
+| Import duplicate hash can still apply tags | Yes (every Add File mode; tests) |
 | Image First/Last/Next/Prior, Go to ID; pane scales to fit; Actual size is 1:1 | Yes |
 | Image View keyboard (←/→, Home/End, Ctrl+G go-to, Ctrl+F search) | Yes (viewer shortcuts; tests) |
 | Image View zoom in/out/fit (Ctrl++/−/0, Ctrl+wheel); scrollbars when oversized | Yes (viewer; tests) |
 | Video overlay (pause, seek, volume; starts paused; Space toggles) | Yes (viewer; tests) |
-| Import (single file default; folder; filename tags) | Yes (Add File opens the dialog; tests) |
+| Import (single file default; folder; filename tags) | Yes (Add File opens the dialog; last mode and shared options stay for the session; tests) |
 | Import folder (chosen folder stays the root; directory tokens, then subdirectory names; existing tags colored; preview) | Yes (Folder mode on the Add File dialog; tests) |
 | Import tags from a board filename (toggle suggestions; redo parse; Uncheck all) | Yes (filename-tag mode on the Add File dialog; tests) |
 | Import preview can leave individual files out | Yes (Import Folder; tests) |
-| Import delete input files after success (confirm; default off; No cancels the import, including subdirectory tags) | Yes (folder and filename-tag modes; tests) |
+| Import delete input files after success (confirm; default off; No cancels the import, including subdirectory tags) | Yes (every Add File mode; tests) |
 | Session last browse dir (import/save/add/replace/find-by-file; starts at `$HOME`) | Yes (tests) |
+| Session last import mode and shared duplicate/delete checkboxes | Yes (tests) |
 | Open File (external viewer) | Yes (xdg-open / QDesktopServices) |
 | Add File (MD5, copy into `XX/<md5>`, dedup) | Yes (viewer + main open the import dialog; tests) |
 | Replace File | Yes (viewer; tests) |
