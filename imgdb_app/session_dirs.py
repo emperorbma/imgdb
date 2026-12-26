@@ -4,26 +4,37 @@
   Replace / Find by file picks a path, later file dialogs open there.
 - Transfer: last destination bottle plus delete/generate checkbox states from
   a successful Transfer, reused the next time the dialog opens.
+- Import: last mode plus shared duplicate-tag and delete-input checkbox
+  states, reused the next time the Add File dialog opens.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
+_IMPORT_MODES = ("file", "folder", "filename")
+
 _session_dir: Path | None = None
 _session_transfer_dest: Path | None = None
 _session_transfer_delete: bool | None = None
 _session_transfer_generate: bool | None = None
+_session_import_mode: str | None = None
+_session_import_dup: bool | None = None
+_session_import_delete: bool | None = None
 
 
 def reset_session_dir() -> None:
-    """Test helper: clear remembered browse directory and transfer prefs."""
+    """Test helper: clear remembered browse directory, transfer, and import prefs."""
     global _session_dir, _session_transfer_dest
     global _session_transfer_delete, _session_transfer_generate
+    global _session_import_mode, _session_import_dup, _session_import_delete
     _session_dir = None
     _session_transfer_dest = None
     _session_transfer_delete = None
     _session_transfer_generate = None
+    _session_import_mode = None
+    _session_import_dup = None
+    _session_import_delete = None
 
 
 def session_browse_dir(*, fallback: Path | None = None) -> Path:
@@ -102,3 +113,34 @@ def remember_session_transfer_options(
     global _session_transfer_delete, _session_transfer_generate
     _session_transfer_delete = bool(delete_source)
     _session_transfer_generate = bool(generate_tags)
+
+
+def session_import_prefs() -> tuple[str, bool, bool]:
+    """Last import dialog choices: ``(mode, tag_duplicate, delete_inputs)``.
+
+    Mode defaults to ``file``. Both checkboxes default to off until the
+    dialog remembers a later choice.
+    """
+    mode = (
+        _session_import_mode
+        if _session_import_mode in _IMPORT_MODES
+        else "file"
+    )
+    return (
+        mode,
+        bool(_session_import_dup) if _session_import_dup is not None else False,
+        bool(_session_import_delete)
+        if _session_import_delete is not None
+        else False,
+    )
+
+
+def remember_session_import(
+    *, mode: str, tag_duplicate: bool, delete_inputs: bool
+) -> None:
+    """Remember the import mode and shared checkboxes for this session."""
+    global _session_import_mode, _session_import_dup, _session_import_delete
+    if mode in _IMPORT_MODES:
+        _session_import_mode = mode
+    _session_import_dup = bool(tag_duplicate)
+    _session_import_delete = bool(delete_inputs)

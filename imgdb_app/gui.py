@@ -102,9 +102,11 @@ from .files import (
 )
 from .session_dirs import (
     remember_session_dir,
+    remember_session_import,
     remember_session_transfer_dest,
     remember_session_transfer_options,
     session_browse_dir,
+    session_import_prefs,
     session_transfer_dest,
     session_transfer_options,
 )
@@ -115,6 +117,8 @@ from .filename_tags import (
 )
 from .import_folder import (
     IMPORT_EXTS,
+    _parse_extra_tags,
+    _with_extra_tags,
     delete_imported_inputs,
     import_folder,
     import_one_file,
@@ -2729,9 +2733,10 @@ class ImportFolderDialog(QDialog):
         )
         layout.addWidget(self.delete_inputs_box)
 
-        layout.addWidget(
-            QLabel("Additional tags for every file (optional, space-separated):")
+        self.extra_tags_label = QLabel(
+            "Additional tags for every file (optional, space-separated):"
         )
+        layout.addWidget(self.extra_tags_label)
         self.extra_tags_edit = QLineEdit()
         self.extra_tags_edit.setPlaceholderText("forced tags applied to whole import")
         self.extra_tags_edit.textChanged.connect(self._update_preview)
@@ -3211,9 +3216,11 @@ class ImportDialog(QDialog):
         layout = QVBoxLayout(self)
 
         intro = QLabel(
-            "Choose how to import. Single file is the default. Folder import "
-            "keeps directory tokens and subdirectory names. Filename tags "
-            "are suggestions parsed from the name of the file you pick."
+            "Choose how to import. Single file is the first default. Folder "
+            "import keeps directory tokens and subdirectory names. Filename "
+            "tags are suggestions parsed from the name of the file you pick. "
+            "Tags, duplicate tagging, and delete-after-import apply to every "
+            "mode. The last mode and those shared options stay for this session."
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
@@ -3223,10 +3230,10 @@ class ImportDialog(QDialog):
         self.mode_folder = QRadioButton("Folder")
         self.mode_filename = QRadioButton("Single file, tags from filename")
         self.mode_file.setChecked(True)
-        self.mode_file.setToolTip("Import one file with no tags from the name")
+        self.mode_file.setToolTip("Import one file. Tags from the filename stay off.")
         self.mode_folder.setToolTip(
             "Import a folder. Directory tokens, subdirectory names, "
-            "file toggles, and delete-inputs stay as they are."
+            "and file toggles stay as they are."
         )
         self.mode_filename.setToolTip(
             "Import one file and suggest tags parsed from its filename"
@@ -3244,9 +3251,36 @@ class ImportDialog(QDialog):
         )
         self.folder_dlg.setWindowFlags(Qt.Widget)
         self.folder_dlg._buttons.hide()
+        self.folder_dlg.dup_box.hide()
+        self.folder_dlg.delete_inputs_box.hide()
+        self.folder_dlg.extra_tags_label.hide()
+        self.folder_dlg.extra_tags_edit.hide()
         self.stack.addWidget(self.folder_dlg)
         self.stack.addWidget(self._build_filename_page())
         layout.addWidget(self.stack, 1)
+
+        self.dup_box = QCheckBox(
+            "If hash already exists, still apply tags to that image"
+        )
+        layout.addWidget(self.dup_box)
+        self.delete_inputs_box = QCheckBox(
+            "Delete imported input files after a successful import"
+        )
+        self.delete_inputs_box.setChecked(False)
+        self.delete_inputs_box.setToolTip(
+            "Off by default. After a successful import, asks before "
+            "removing those source files. No cancels the import "
+            "(no new files, no tags, inputs stay). Files that failed "
+            "or were skipped as duplicates stay."
+        )
+        layout.addWidget(self.delete_inputs_box)
+        layout.addWidget(
+            QLabel("Additional tags for every file (optional, space-separated):")
+        )
+        self.extra_tags_edit = QLineEdit()
+        self.extra_tags_edit.setPlaceholderText("forced tags applied to this import")
+        self.extra_tags_edit.textChanged.connect(self._sync_folder_common_options)
+        layout.addWidget(self.extra_tags_edit)
 
         self.status = QLabel("Choose a file to import.")
         self.status.setWordWrap(True)
@@ -3264,6 +3298,9 @@ class ImportDialog(QDialog):
         self.mode_file.toggled.connect(self._mode_changed)
         self.mode_folder.toggled.connect(self._mode_changed)
         self.mode_filename.toggled.connect(self._mode_changed)
+        self.dup_box.toggled.connect(self._sync_folder_common_options)
+        self.delete_inputs_box.toggled.connect(self._sync_folder_common_options)
+        self._restore_session_prefs()
         self._mode_changed()
 
     def current_mode(self) -> str:
@@ -3278,7 +3315,8 @@ class ImportDialog(QDialog):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
         caption = QLabel(
-            "Import one media file. Tags from the filename are not applied."
+            "Import one media file. Tags from the filename are not applied. "
+            "Additional tags below still apply."
         )
         caption.setWordWrap(True)
         layout.addWidget(caption)
@@ -3352,22 +3390,37 @@ class ImportDialog(QDialog):
         scroll.setWidget(self.filename_host)
         group_outer.addWidget(scroll)
         layout.addWidget(self.filename_group, 1)
-
-        self.filename_dup_box = QCheckBox(
-            "If hash already exists, still apply checked filename tags to that image"
-        )
-        layout.addWidget(self.filename_dup_box)
-        self.filename_delete_inputs_box = QCheckBox(
-            "Delete imported input files after a successful import"
-        )
-        self.filename_delete_inputs_box.setChecked(False)
-        self.filename_delete_inputs_box.setToolTip(
-            "Off by default. After a successful import, asks before "
-            "removing that source file. No cancels the import "
-            "(no new files, no tags, input stays). A skipped duplicate stays."
-        )
-        layout.addWidget(self.filename_delete_inputs_box)
         return page
+
+    def _restore_session_prefs(self) -> None:
+        mode, dup_on, delete_on = session_import_prefs()
+        self.dup_box.setChecked(dup_on)
+        self.delete_inputs_box.setChecked(delete_on)
+        if mode == self.MODE_FOLDER:
+            self.mode_folder.setChecked(True)
+        elif mode == self.MODE_FILENAME:
+            self.mode_filename.setChecked(True)
+        else:
+            self.mode_file.setChecked(True)
+        self._sync_folder_common_options()
+
+    def _remember_session_prefs(self) -> None:
+        remember_session_import(
+            mode=self.current_mode(),
+            tag_duplicate=self.dup_box.isChecked(),
+            delete_inputs=self.delete_inputs_box.isChecked(),
+        )
+
+    def _sync_folder_common_options(self, *_args) -> None:
+        self.folder_dlg.dup_box.setChecked(self.dup_box.isChecked())
+        self.folder_dlg.delete_inputs_box.setChecked(
+            self.delete_inputs_box.isChecked()
+        )
+        self.folder_dlg.extra_tags_edit.setText(self.extra_tags_edit.text())
+
+    def done(self, result: int) -> None:
+        self._remember_session_prefs()
+        super().done(result)
 
     def _mode_changed(self, *_args) -> None:
         mode = self.current_mode()
@@ -3535,6 +3588,7 @@ class ImportDialog(QDialog):
     def _import(self) -> None:
         mode = self.current_mode()
         if mode == self.MODE_FOLDER:
+            self._sync_folder_common_options()
             self.folder_dlg._import()
             if self.folder_dlg.result is not None:
                 self.result = self.folder_dlg.result
@@ -3573,38 +3627,14 @@ class ImportDialog(QDialog):
             QMessageBox.warning(self, "imgdb", "Choose a media file.")
             return
         remember_session_dir(path)
-        self._buttons.setEnabled(False)
-        self.status.setText("Importing…")
-        QApplication.processEvents()
-        try:
-            result = import_one_file(
-                self.bottle, path, tags=(), user_id=self.user_id
-            )
-        except Exception as exc:
-            self._buttons.setEnabled(True)
-            QMessageBox.warning(self, "imgdb", str(exc))
-            return
-        self._buttons.setEnabled(True)
-        self._finish_one(result, left_tags="")
-
-    def _import_filename(self) -> None:
-        path = self._file_path(self.filename_edit)
-        if path is None:
-            QMessageBox.warning(self, "imgdb", "Choose an existing file.")
-            return
-        ext = "." + path.suffix.lstrip(".").lower()
-        if ext not in IMPORT_EXTS:
-            QMessageBox.warning(self, "imgdb", "Choose a media file.")
-            return
-        remember_session_dir(path)
-        tags = checked_filename_tags(self.filename_checks())
-        on_dup = "tag" if self.filename_dup_box.isChecked() else "skip"
+        tags = _parse_extra_tags(self.extra_tags_edit.text())
+        on_dup = "tag" if self.dup_box.isChecked() else "skip"
         self._buttons.setEnabled(False)
         self.status.setText("Importing…")
         QApplication.processEvents()
         snap = (
             _catalog_snapshot(self.bottle)
-            if self.filename_delete_inputs_box.isChecked()
+            if self.delete_inputs_box.isChecked()
             else None
         )
         try:
@@ -3624,19 +3654,72 @@ class ImportDialog(QDialog):
             self.result = None
             QMessageBox.warning(self, "imgdb", result.errors[0][1])
             return
-        delete_note = ""
-        if self.filename_delete_inputs_box.isChecked():
-            delete_note = _confirm_delete_inputs(
-                self, self.bottle, path.parent, result, snap
+        delete_note = self._maybe_delete_one(path, result, snap)
+        if delete_note is None:
+            self.result = None
+            self.status.setText("Import cancelled.")
+            return
+        note = f"tags {len(tags)}" if tags else "no tags"
+        if delete_note:
+            note = f"{note}; {delete_note}"
+        self._finish_one(result, left_tags=note)
+
+    def _import_filename(self) -> None:
+        path = self._file_path(self.filename_edit)
+        if path is None:
+            QMessageBox.warning(self, "imgdb", "Choose an existing file.")
+            return
+        ext = "." + path.suffix.lstrip(".").lower()
+        if ext not in IMPORT_EXTS:
+            QMessageBox.warning(self, "imgdb", "Choose a media file.")
+            return
+        remember_session_dir(path)
+        tags = _with_extra_tags(
+            checked_filename_tags(self.filename_checks()),
+            self.extra_tags_edit.text(),
+        )
+        on_dup = "tag" if self.dup_box.isChecked() else "skip"
+        self._buttons.setEnabled(False)
+        self.status.setText("Importing…")
+        QApplication.processEvents()
+        snap = (
+            _catalog_snapshot(self.bottle)
+            if self.delete_inputs_box.isChecked()
+            else None
+        )
+        try:
+            result = import_one_file(
+                self.bottle,
+                path,
+                tags=tags,
+                user_id=self.user_id,
+                on_duplicate=on_dup,
             )
-            if delete_note is None:
-                self.result = None
-                self.status.setText("Import cancelled.")
-                return
+        except Exception as exc:
+            self._buttons.setEnabled(True)
+            QMessageBox.warning(self, "imgdb", str(exc))
+            return
+        self._buttons.setEnabled(True)
+        if result.errors and not result.added and not result.tagged_existing:
+            self.result = None
+            QMessageBox.warning(self, "imgdb", result.errors[0][1])
+            return
+        delete_note = self._maybe_delete_one(path, result, snap)
+        if delete_note is None:
+            self.result = None
+            self.status.setText("Import cancelled.")
+            return
         note = f"filename tags {len(tags)}" if tags else "no filename tags"
         if delete_note:
             note = f"{note}; {delete_note}"
         self._finish_one(result, left_tags=note)
+
+    def _maybe_delete_one(self, path: Path, result, snap: dict | None) -> str | None:
+        if not self.delete_inputs_box.isChecked():
+            return ""
+        return _confirm_delete_inputs(
+            self, self.bottle, path.parent, result, snap
+        )
 
 
 class Main(QMainWindow):
